@@ -16,7 +16,7 @@ import {
   Send,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { DataTable } from "@/components/data-table";
 import { FormField } from "@/components/form-field";
@@ -26,7 +26,12 @@ import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
-import { deliveryWorkflowApi, taskGraphsApi, tasksApi } from "@/lib/api/services";
+import {
+  deliveryWorkflowApi,
+  taskExecutionsApi,
+  taskGraphsApi,
+  tasksApi,
+} from "@/lib/api/services";
 import type {
   DeliveryRequestChange,
   DeliveryRequestVersion,
@@ -36,6 +41,7 @@ import type {
 import { formatDate, shortId } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import { TaskGraphViewer } from "./task-graph-canvas";
+import { hydrateGraphExecution } from "./task-graph-model";
 
 export function TaskDetailPage() {
   const { taskId } = useParams({ from: "/authenticated/tasks/$taskId" });
@@ -43,6 +49,7 @@ export function TaskDetailPage() {
   const adminId = useAuthStore((state) => state.user?.id);
   const task = useQuery({ queryKey: ["task", taskId], queryFn: () => tasksApi.get(taskId) });
   const graph = useQuery({ queryKey: ["task-graph", taskId], queryFn: () => taskGraphsApi.get(taskId), retry: false });
+  const execution = useQuery({ queryKey: ["task-execution", taskId], queryFn: () => taskExecutionsApi.get(taskId), retry: false });
   const workspace = useQuery({ queryKey: ["delivery-workspace", taskId], queryFn: () => deliveryWorkflowApi.workspace(taskId) });
   const page = useCursorPagination(taskId);
   const versions = useQuery({
@@ -66,6 +73,12 @@ export function TaskDetailPage() {
     queryFn: () => deliveryWorkflowApi.getChange(taskId, workspace.data!.change!.id),
     enabled: Boolean(workspace.data?.change),
   });
+  const runtimeGraph = useMemo(
+    () => graph.data && execution.data
+      ? hydrateGraphExecution(graph.data, execution.data)
+      : null,
+    [execution.data, graph.data],
+  );
 
   const updateStatus = useMutation({
     mutationFn: () => tasksApi.updateStatus(taskId, "completed", task.data!.lock_version),
@@ -118,6 +131,7 @@ export function TaskDetailPage() {
         client.invalidateQueries({ queryKey: ["delivery-changes", taskId] }),
         client.invalidateQueries({ queryKey: ["task", taskId] }),
         client.invalidateQueries({ queryKey: ["task-graph", taskId] }),
+        client.invalidateQueries({ queryKey: ["task-execution", taskId] }),
         client.invalidateQueries({ queryKey: ["tasks"] }),
       ]);
     },
@@ -146,6 +160,7 @@ export function TaskDetailPage() {
       await Promise.all([
         client.invalidateQueries({ queryKey: ["delivery-workspace", taskId] }),
         client.invalidateQueries({ queryKey: ["delivery-versions", taskId] }),
+        client.invalidateQueries({ queryKey: ["task-execution", taskId] }),
         client.invalidateQueries({ queryKey: ["tasks"] }),
       ]);
     },
@@ -212,7 +227,7 @@ export function TaskDetailPage() {
       />
 
       <div className="wl-section-title wl-section-title--graph"><div><span>DELIVERY TECH TREE</span><h2>正式任务图</h2></div><div className="wl-graph-section-actions"><small>{graph.data ? `${graph.data.nodes.length} NODES / ${graph.data.edges.length} LINKS / ${shortId(graph.data.published_version_id)}` : "GRAPH CHANNEL"}</small><Button asChild size="sm"><Link to="/tasks/$taskId/graph" params={{ taskId }}><PencilRuler size={15} />打开共享编辑器</Link></Button></div></div>
-      <section className="wl-panel wl-graph-viewer-panel"><div className="wl-panel__marker">PUBLISHED GRAPH VIEW</div>{graph.isLoading ? <div className="wl-graph-loading">正在读取任务图…</div> : graph.data ? <TaskGraphViewer graph={graph.data} /> : <div className="wl-graph-empty"><Network size={24} /><strong>任务图读取失败</strong><span>{graph.error instanceof Error ? graph.error.message : "任务图暂不可用"}</span></div>}</section>
+      <section className="wl-panel wl-graph-viewer-panel"><div className="wl-panel__marker">PUBLISHED GRAPH VIEW</div>{graph.isLoading || execution.isLoading ? <div className="wl-graph-loading">正在读取任务图…</div> : runtimeGraph ? <TaskGraphViewer graph={runtimeGraph} /> : <div className="wl-graph-empty"><Network size={24} /><strong>任务图读取失败</strong><span>{graph.error instanceof Error ? graph.error.message : execution.error instanceof Error ? execution.error.message : "任务图暂不可用"}</span></div>}</section>
 
       <div className="wl-section-title"><div><span>IMMUTABLE HISTORY</span><h2>版本历史</h2></div><small>保存、比较并恢复任务图快照</small></div>
       <DataTable data={versions.data?.items ?? []} columns={columns} loading={versions.isLoading || versions.isFetching} error={versions.error instanceof Error ? versions.error.message : undefined} hasPrevious={page.hasPrevious} hasNext={Boolean(versions.data?.next_cursor)} onPrevious={page.previous} onNext={() => versions.data?.next_cursor && page.next(versions.data.next_cursor)} />

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DeliveryRequestVersionPayload, TaskGraphDocument } from "@/lib/api/types";
+import type {
+  DeliveryRequestVersionPayload,
+  TaskExecutionDocument,
+  TaskGraphDocument,
+} from "@/lib/api/types";
 import {
   createGraphEdge,
   createSummaryNode,
@@ -85,15 +89,22 @@ describe("task graph model", () => {
     );
   });
 
-  it("hydrates version nodes with published execution data", () => {
+  it("hydrates version nodes with request-wide execution data", () => {
     const publishedTask = createTaskNode();
-    publishedTask.attributes = {
-      ...publishedTask.attributes,
-      status: "implementing",
-      priority: "high",
-      assignee_developer_profile_ids: ["10000000-0000-4000-8000-000000000002"],
-    };
     const published = document([publishedTask], []);
+    const execution: TaskExecutionDocument = {
+      schema_version: "task-execution-document/v1",
+      delivery_request_id: published.graph_id,
+      nodes: [{
+        node_ref: publishedTask.ref,
+        status: "implementing",
+        priority: "high",
+        assignee_developer_profile_ids: ["10000000-0000-4000-8000-000000000002"],
+        planned_start_at: null,
+        lock_version: 2,
+        updated_at: "2026-10-21T08:30:00.000Z",
+      }],
+    };
     const payload: DeliveryRequestVersionPayload = {
       schema_version: "task-graph-version/v1",
       graph: {
@@ -111,7 +122,7 @@ describe("task graph model", () => {
       },
     };
 
-    const hydrated = versionPayloadToGraph(published.graph_id, payload, published);
+    const hydrated = versionPayloadToGraph(published.graph_id, payload, published, execution);
     expect(taskAttributes(hydrated.nodes[0]!).status).toBe("implementing");
     expect(taskAttributes(hydrated.nodes[0]!).title).toBe("新标题");
   });
@@ -141,7 +152,7 @@ function document(
   edges: TaskGraphDocument["edges"],
 ): TaskGraphDocument {
   return {
-    schema_version: "graph-document/v2",
+    schema_version: "graph-document/v3",
     graph_type: "task-graph/v1",
     graph_id: "10000000-0000-4000-8000-000000000001",
     published_version_id: "20000000-0000-4000-8000-000000000001",

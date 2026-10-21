@@ -27,10 +27,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { deliveryWorkflowApi, taskGraphsApi, tasksApi } from "@/lib/api/services";
+import {
+  deliveryWorkflowApi,
+  taskExecutionsApi,
+  taskGraphsApi,
+  tasksApi,
+} from "@/lib/api/services";
 import type {
   DeliveryRequestEditLease,
   DeliveryRequestVersion,
+  TaskExecutionDocument,
   TaskGraphDocument,
   TaskGraphNodeStatus,
   TaskGraphPriority,
@@ -86,6 +92,11 @@ export function TaskGraphEditorPage() {
     queryFn: () => taskGraphsApi.get(taskId),
     staleTime: 30_000,
   });
+  const execution = useQuery({
+    queryKey: ["task-execution", taskId],
+    queryFn: () => taskExecutionsApi.get(taskId),
+    staleTime: 10_000,
+  });
   const workspace = useQuery({
     queryKey: ["delivery-workspace", taskId],
     queryFn: () => deliveryWorkflowApi.workspace(taskId),
@@ -140,15 +151,46 @@ export function TaskGraphEditorPage() {
   }, [task.data]);
 
   useEffect(() => {
-    if (!workspace.data || !graph.data) return;
+    if (!workspace.data || !graph.data || !execution.data) return;
     if (installedVersionId.current === workspace.data.current.id) return;
     const reason = installedVersionId.current === null ? "initial" : "source-sync";
     const document = prepareWorkingGraph(
-      versionPayloadToGraph(taskId, workspace.data.current.version_payload, graph.data),
+      versionPayloadToGraph(
+        taskId,
+        workspace.data.current.version_payload,
+        graph.data,
+        execution.data,
+      ),
     );
     installedVersionId.current = workspace.data.current.id;
     void installGraph(document, reason);
-  }, [graph.data, installGraph, taskId, workspace.data]);
+  }, [execution.data, graph.data, installGraph, taskId, workspace.data]);
+
+  useEffect(() => {
+    if (!execution.data) return;
+    const executionByRef = new Map(execution.data.nodes.map((node) => [node.node_ref, node]));
+    setNodes((current) =>
+      current.map((node) => {
+        const state = executionByRef.get(node.id);
+        if (!state || node.data.entity.type !== "task") return node;
+        return {
+          ...node,
+          data: {
+            entity: {
+              ...node.data.entity,
+              attributes: {
+                ...node.data.entity.attributes,
+                status: state.status,
+                priority: state.priority,
+                planned_start_at: state.planned_start_at,
+                assignee_developer_profile_ids: state.assignee_developer_profile_ids,
+              },
+            },
+          },
+        };
+      }),
+    );
+  }, [execution.data, setNodes]);
 
   useEffect(() => {
     if (!workspaceReady || leaseMode !== "loading" || leaving.current) return;
@@ -241,9 +283,9 @@ export function TaskGraphEditorPage() {
   );
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null;
   const connectionSource = nodes.find((node) => node.id === connectionSourceId) ?? null;
-  const publishedNodeRefs = useMemo(
-    () => new Set(graph.data?.nodes.map((node) => node.ref) ?? []),
-    [graph.data],
+  const executionByRef = useMemo(
+    () => new Map(execution.data?.nodes.map((node) => [node.node_ref, node]) ?? []),
+    [execution.data],
   );
   const connectableTargetIds = useMemo(() => {
     if (!working || !connectionSourceId) return new Set<string>();
@@ -280,6 +322,7 @@ export function TaskGraphEditorPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["delivery-workspace", taskId] }),
         queryClient.invalidateQueries({ queryKey: ["delivery-versions", taskId] }),
+        queryClient.invalidateQueries({ queryKey: ["task-execution", taskId] }),
         queryClient.invalidateQueries({ queryKey: ["task", taskId] }),
         queryClient.invalidateQueries({ queryKey: ["tasks"] }),
       ]);
@@ -316,6 +359,7 @@ export function TaskGraphEditorPage() {
         queryClient.invalidateQueries({ queryKey: ["delivery-workspace", taskId] }),
         queryClient.invalidateQueries({ queryKey: ["delivery-changes", taskId] }),
         queryClient.invalidateQueries({ queryKey: ["delivery-versions", taskId] }),
+        queryClient.invalidateQueries({ queryKey: ["task-execution", taskId] }),
         queryClient.invalidateQueries({ queryKey: ["task", taskId] }),
       ]);
     },
@@ -323,18 +367,40 @@ export function TaskGraphEditorPage() {
   });
 
   const updateExecution = useMutation({
-    mutationFn: ({ nodeRef, input }: { nodeRef: string; input: ExecutionInput }) =>
-      taskGraphsApi.updateExecution(taskId, nodeRef, input),
-    onSuccess: async (_, variables) => {
+    mutationFn: ({ nodeRef, input }: { nodeRef: string; input: ExecutionInput }) => {
+      const current = executionByRef.get(nodeRef);
+      if (!current) throw new Error("请先保存当前结构版本，再设置执行信息");
+      return taskExecutionsApi.update(taskId, nodeRef, {
+        ...input,
+        expected_lock_version: current.lock_version,
+      });
+    },
+    onSuccess: async (updated) => {
+      queryClient.setQueryData<TaskExecutionDocument>(
+        ["task-execution", taskId],
+        (current) => current && {
+          ...current,
+          nodes: current.nodes.map((node) =>
+            node.node_ref === updated.node_ref ? updated : node,
+          ),
+        },
+      );
       setNodes((current) =>
         current.map((node) =>
-          node.id === variables.nodeRef
+          node.id === updated.node_ref
             ? {
                 ...node,
                 data: {
                   entity: {
                     ...node.data.entity,
-                    attributes: { ...node.data.entity.attributes, ...variables.input },
+                    attributes: {
+                      ...node.data.entity.attributes,
+                      status: updated.status,
+                      priority: updated.priority,
+                      planned_start_at: updated.planned_start_at,
+                      assignee_developer_profile_ids:
+                        updated.assignee_developer_profile_ids,
+                    },
                   },
                 },
               }
@@ -342,9 +408,12 @@ export function TaskGraphEditorPage() {
         ),
       );
       toast.success("执行信息已更新");
-      await queryClient.invalidateQueries({ queryKey: ["task-graph", taskId] });
+      await queryClient.invalidateQueries({ queryKey: ["task-execution", taskId] });
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: async (error: Error) => {
+      toast.error(error.message);
+      await queryClient.invalidateQueries({ queryKey: ["task-execution", taskId] });
+    },
   });
 
   const updateContent = useMutation({
@@ -497,11 +566,11 @@ export function TaskGraphEditorPage() {
     setLeaseMode("loading");
   }, []);
 
-  if (task.isLoading || graph.isLoading || workspace.isLoading) {
+  if (task.isLoading || graph.isLoading || execution.isLoading || workspace.isLoading) {
     return <div className="wl-centered-state"><div className="wl-pulse-ring" /><p>正在装载共享工作区…</p></div>;
   }
-  if (task.error || graph.error || workspace.error || !task.data || !graph.data || !workspace.data) {
-    const error = task.error ?? graph.error ?? workspace.error;
+  if (task.error || graph.error || execution.error || workspace.error || !task.data || !graph.data || !execution.data || !workspace.data) {
+    const error = task.error ?? graph.error ?? execution.error ?? workspace.error;
     return (
       <div className="wl-centered-state">
         <div className="wl-error-code">GRAPH</div><h1>无法打开图编辑器</h1>
@@ -577,7 +646,7 @@ export function TaskGraphEditorPage() {
             <NodeInspector
               node={selectedNode}
               editable={Boolean(lease)}
-              published={publishedNodeRefs.has(selectedNode.id)}
+              executionAvailable={executionByRef.has(selectedNode.id)}
               executionBusy={updateExecution.isPending}
               onContractChange={updateSelectedNode}
               onExecutionChange={(input) => updateExecution.mutate({ nodeRef: selectedNode.id, input })}
@@ -649,14 +718,14 @@ function RequestInspector({
 function NodeInspector({
   node,
   editable,
-  published,
+  executionAvailable,
   executionBusy,
   onContractChange,
   onExecutionChange,
 }: {
   node: TaskFlowNode;
   editable: boolean;
-  published: boolean;
+  executionAvailable: boolean;
   executionBusy: boolean;
   onContractChange: (attributes: Record<string, unknown>) => void;
   onExecutionChange: (input: ExecutionInput) => void;
@@ -673,7 +742,7 @@ function NodeInspector({
     );
   }
   const attributes = taskAttributes(entity);
-  const executionDisabled = !published || executionBusy;
+  const executionDisabled = !executionAvailable || executionBusy;
   return (
     <div className="wl-graph-inspector__form">
       <div className="wl-graph-node-kind">TASK NODE // {nodeTitle(entity)}</div>
@@ -683,7 +752,7 @@ function NodeInspector({
         <Input type="number" min={0} step={1} disabled={!editable} value={attributes.estimated_minutes ?? ""} onChange={(event) => { const value = event.target.value; onContractChange(value === "" ? { estimated_minutes: null, estimate_source: null } : { estimated_minutes: Number(value), estimate_source: "manual" }); }} />
       </FormField>
       <div className="wl-graph-inspector__divider">EXECUTION // IMMEDIATE</div>
-      {!published ? <p className="wl-graph-inspector__note">新节点发布后才能设置执行状态、负责人和排期。</p> : null}
+      {!executionAvailable ? <p className="wl-graph-inspector__note">先保存当前结构版本即可设置执行状态、负责人和排期，无需等待审批发布。</p> : null}
       <div className="wl-form-grid wl-form-grid--two">
         <FormField label="状态"><Select value={attributes.status} disabled={executionDisabled} onChange={(event) => onExecutionChange({ status: event.target.value as TaskGraphNodeStatus })}><option value="not_started">未开始</option><option value="designing">设计中</option><option value="implementing">开发中</option><option value="completed">已完成</option></Select></FormField>
         <FormField label="优先级"><Select value={attributes.priority} disabled={executionDisabled} onChange={(event) => onExecutionChange({ priority: event.target.value as TaskGraphPriority })}><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="urgent">紧急</option></Select></FormField>

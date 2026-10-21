@@ -24,6 +24,8 @@ import type {
   Organization,
   OrganizationListQuery,
   PageQuery,
+  TaskExecutionDocument,
+  TaskExecutionNode,
   TaskGraphDocument,
   TaskGraphNodeStatus,
   TaskGraphPriority,
@@ -174,19 +176,29 @@ function taskGraphPath(id: string): string {
 
 export const taskGraphsApi = {
   get: (id: string) => dataOf<TaskGraphDocument>(apiClient.get(taskGraphPath(id))),
-  updateExecution: (
+};
+
+function taskExecutionPath(id: string): string {
+  return `${hubBase}/delivery-requests/${id}/task-execution`;
+}
+
+export const taskExecutionsApi = {
+  get: (id: string) =>
+    dataOf<TaskExecutionDocument>(apiClient.get(taskExecutionPath(id))),
+  update: (
     id: string,
     nodeRef: string,
     input: {
+      expected_lock_version: number;
       status?: TaskGraphNodeStatus;
       priority?: TaskGraphPriority;
       planned_start_at?: string | null;
       assignee_developer_profile_ids?: string[];
     },
   ) =>
-    dataOf<{ node_ref: string }>(
+    dataOf<TaskExecutionNode>(
       apiClient.patch(
-        `${hubBase}/delivery-requests/${id}/task-nodes/${encodeURIComponent(nodeRef)}/execution`,
+        `${taskExecutionPath(id)}/nodes/${encodeURIComponent(nodeRef)}`,
         input,
       ),
     ),

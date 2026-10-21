@@ -1,5 +1,7 @@
 import type {
   DeliveryRequestVersionPayload,
+  TaskExecutionDocument,
+  TaskExecutionNode,
   TaskGraphDocument,
   TaskGraphEdge,
   TaskGraphNode,
@@ -124,10 +126,11 @@ export function versionPayloadToGraph(
   graphId: string,
   payload: DeliveryRequestVersionPayload,
   published: TaskGraphDocument,
+  execution: TaskExecutionDocument,
 ): TaskGraphDocument {
   const publishedNodes = new Map(published.nodes.map((node) => [node.ref, node]));
-  return {
-    schema_version: "graph-document/v2",
+  const graph: TaskGraphDocument = {
+    schema_version: "graph-document/v3",
     graph_type: "task-graph/v1",
     graph_id: graphId,
     published_version_id: published.published_version_id,
@@ -141,22 +144,49 @@ export function versionPayloadToGraph(
           metadata: runtime?.metadata ?? { comment_count: 0 },
         };
       }
-      const runtimeAttributes = runtime?.type === "task" ? taskAttributes(runtime) : null;
       return {
         ref: node.ref,
         type: "task" as const,
         attributes: {
           ...node.attributes,
-          status: runtimeAttributes?.status ?? "not_started",
-          priority: runtimeAttributes?.priority ?? "medium",
-          assignee_developer_profile_ids:
-            runtimeAttributes?.assignee_developer_profile_ids ?? [],
-          planned_start_at: runtimeAttributes?.planned_start_at ?? null,
         },
         metadata: runtime?.metadata ?? { comment_count: 0 },
       };
     }),
     edges: payload.graph.edges.map((edge) => ({ ...edge, attributes: {} })),
+  };
+  return hydrateGraphExecution(graph, execution);
+}
+
+export function hydrateGraphExecution(
+  graph: TaskGraphDocument,
+  execution: TaskExecutionDocument,
+): TaskGraphDocument {
+  const executionByRef = new Map(execution.nodes.map((node) => [node.node_ref, node]));
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => {
+      if (node.type !== "task") return node;
+      return {
+        ...node,
+        attributes: {
+          ...node.attributes,
+          ...executionAttributes(executionByRef.get(node.ref)),
+        },
+      };
+    }),
+  };
+}
+
+function executionAttributes(node?: TaskExecutionNode): Pick<
+  TaskGraphTaskAttributes,
+  "status" | "priority" | "assignee_developer_profile_ids" | "planned_start_at"
+> {
+  return {
+    status: node?.status ?? "not_started",
+    priority: node?.priority ?? "medium",
+    assignee_developer_profile_ids: node?.assignee_developer_profile_ids ?? [],
+    planned_start_at: node?.planned_start_at ?? null,
   };
 }
 

@@ -125,12 +125,28 @@ export interface TaskGraphEdge {
 }
 
 export interface TaskGraphDocument {
-  schema_version: "graph-document/v2";
+  schema_version: "graph-document/v3";
   graph_type: "task-graph/v1";
   graph_id: string;
   published_version_id: string;
   nodes: TaskGraphNode[];
   edges: TaskGraphEdge[];
+}
+
+export interface TaskExecutionNode {
+  node_ref: string;
+  status: TaskGraphNodeStatus;
+  priority: TaskGraphPriority;
+  planned_start_at: string | null;
+  assignee_developer_profile_ids: string[];
+  lock_version: number;
+  updated_at: string;
+}
+
+export interface TaskExecutionDocument {
+  schema_version: "task-execution-document/v1";
+  delivery_request_id: string;
+  nodes: TaskExecutionNode[];
 }
 
 export interface DeliveryRequestVersionPayload {

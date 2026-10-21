@@ -94,7 +94,7 @@ describe("task graph canvas layout", () => {
 
 function graphFixture(): TaskGraphDocument {
   return {
-    schema_version: "graph-document/v2",
+    schema_version: "graph-document/v3",
     graph_type: "task-graph/v1",
     graph_id: "10000000-0000-4000-8000-000000000001",
     published_version_id: "20000000-0000-4000-8000-000000000001",

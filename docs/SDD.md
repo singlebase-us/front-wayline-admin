@@ -108,20 +108,20 @@ local state; local state is still cleared when the network call fails.
   React Flow handles remain invisible positioning anchors rather than user-facing controls. The
   editor opens in an immersive shell mode that hides the sidebar and top bar; its toolbar can
   restore or hide both without remounting the graph canvas or changing the current viewport.
-- Task-graph edits are converted into the backend's atomic `graph-mutation/v1` operations. The
-  editor checks for a saved draft on entry and, when present, previews and restores its mutation
-  automatically with a visible restoration indicator. A missing draft remains entirely local
-  until the administrator explicitly chooses “保存草稿” or directly applies the current mutation.
-  Publishing does not require a saved draft; when an older saved draft exists, publishing first
-  updates it to the current valid mutation and then applies it atomically. The editor also supports
-  server-side mutation preview, draft discard, and draft apply. It enforces one
-  terminal summary node, no summary outgoing edges, an acyclic graph, and a path from every task
-  to that final objective before enabling persistence.
+- Task-graph edits are saved as complete immutable `task-graph-version/v1` snapshots in the shared
+  Current workspace. A saved Current Version may be submitted as the candidate for User/Admin
+  confirmation; applying approval only changes which structural version is published. The editor
+  enforces one terminal summary node, no summary outgoing edges, an acyclic graph, and a path from
+  every task to that final objective before submission.
+- Runtime status, priority, schedule, and assignee UUID arrays come from the separate
+  `task-execution-document/v1`. They use node-level optimistic locking, can change without an edit
+  lease or approval, and never get replaced when a structural version is published. A newly added
+  node receives execution state as soon as its containing Current Version is saved.
 - The task-node inspector edits planned start time with a browser-local datetime control and
   serializes it as an offset-aware ISO timestamp; clearing the control persists `null`.
 - The task-node inspector assigns up to 20 Developer Profiles through a server-searched,
   cursor-paginated multi-select. The dropdown remains open while selecting multiple developers,
-  and selected profiles can be removed individually before saving the graph mutation.
+  and each selection change immediately updates the execution document's UUID array.
 - Node and edge refs remain internal graph/AI identifiers. They are retained in API payloads and
   editor state but are never presented in the administrator-facing task-graph UI.
 - Task nodes resolve all unique assigned Developer Profiles in one cached batch request and show
@@ -164,8 +164,8 @@ message; request IDs remain visible for support correlation.
 - ESLint and unit tests for URL/query/error helpers.
 - Production Vite build using the production base URL.
 - Manual browser verification for login, responsive layout, each list/filter, form validation,
-  mutation feedback, cursor navigation, expired-session handling, graph pan/zoom, node editing,
-  draft restoration, and left-to-right layout.
+  write feedback, cursor navigation, expired-session handling, graph pan/zoom, node editing,
+  version restore, independent execution updates, and left-to-right layout.
 
 ## 11. Implementation record
 
@@ -219,8 +219,13 @@ message; request IDs remain visible for support correlation.
 - 2026-10-21: The task workflow moved to the shared n8n-like Version model. The editor acquires and
   renews a 60-second edit lease, saves immutable task-graph snapshots, and submits a fixed candidate
   Version for User/Admin confirmation. Delivery Request title and description save independently of
-  graph versions, leases, and approval. Version history supports graph diff and restore, while
-  execution fields are updated independently on published task nodes.
+  graph versions, leases, and approval. Version history supports graph diff and restore. Task
+  execution state is loaded from a separate request-wide document and can be updated immediately
+  for every node registered by a saved Current Version, including nodes that are not yet published.
+- 2026-10-21: The frontend adopted `graph-document/v3` and the independent
+  `task-execution-document/v1`. Graph versions contain only task structure and estimates;
+  status, priority, schedule, and Developer Profile UUID arrays use node-level optimistic locking
+  and remain unchanged when a candidate graph version is approved.
 - 2026-10-21: Legacy requirement revisions, Graph Mutations, private graph drafts, integer graph
   revisions, and the removed Agent Analysis Result CRUD screen were deleted from the frontend.
 - 2026-10-21: Deleting a task node now cascades to every incoming and outgoing edge without
@@ -258,7 +263,8 @@ message; request IDs remain visible for support correlation.
 | Delivery status              | `PATCH /hub/api/v1/admin/delivery-requests/{id}`                                 |
 | Delivery display content     | `PATCH /hub/api/v1/admin/delivery-requests/{id}/content`                         |
 | Task graph read              | `GET /hub/api/v1/admin/delivery-requests/{id}/task-graph`                        |
-| Task execution update        | `PATCH /hub/api/v1/admin/delivery-requests/{id}/task-nodes/{nodeRef}/execution`  |
+| Task execution read          | `GET /hub/api/v1/admin/delivery-requests/{id}/task-execution`                    |
+| Task execution update        | `PATCH /hub/api/v1/admin/delivery-requests/{id}/task-execution/nodes/{nodeRef}`  |
 | Version workspace            | `GET /hub/api/v1/admin/delivery-requests/{id}/workspace`                         |
 | Edit lease                   | `POST/PUT/DELETE /hub/api/v1/admin/delivery-requests/{id}/edit-lease`            |
 | Version save/history/restore | `POST/GET .../{id}/versions`, `POST .../versions/{versionId}/restore`            |
