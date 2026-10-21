@@ -1,59 +1,293 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ArrowLeft, FileClock, Fingerprint, Network, PencilRuler } from "lucide-react";
-import { useMemo } from "react";
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  FileClock,
+  Fingerprint,
+  GitCompareArrows,
+  History,
+  Network,
+  Pencil,
+  PencilRuler,
+  RotateCcw,
+  Send,
+  X,
+} from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { DataTable } from "@/components/data-table";
+import { FormField } from "@/components/form-field";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
+import { Dialog } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { Textarea } from "@/components/ui/textarea";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
-import { taskGraphsApi, tasksApi } from "@/lib/api/services";
-import type { DeliveryRevision, DeliveryStatus } from "@/lib/api/types";
+import { deliveryWorkflowApi, taskGraphsApi, tasksApi } from "@/lib/api/services";
+import type {
+  DeliveryRequestChange,
+  DeliveryRequestVersion,
+  DeliveryRequestVersionDiff,
+  DeliveryRequestWorkspace,
+} from "@/lib/api/types";
 import { formatDate, shortId } from "@/lib/utils";
+import { useAuthStore } from "@/stores/auth-store";
 import { TaskGraphViewer } from "./task-graph-canvas";
-
-const statuses: DeliveryStatus[] = ["pending_analysis", "agent_analyzing", "analysis_failed", "needs_revision", "confirming", "developing", "completed"];
 
 export function TaskDetailPage() {
   const { taskId } = useParams({ from: "/authenticated/tasks/$taskId" });
   const client = useQueryClient();
+  const adminId = useAuthStore((state) => state.user?.id);
   const task = useQuery({ queryKey: ["task", taskId], queryFn: () => tasksApi.get(taskId) });
   const graph = useQuery({ queryKey: ["task-graph", taskId], queryFn: () => taskGraphsApi.get(taskId), retry: false });
+  const workspace = useQuery({ queryKey: ["delivery-workspace", taskId], queryFn: () => deliveryWorkflowApi.workspace(taskId) });
   const page = useCursorPagination(taskId);
-  const revisions = useQuery({ queryKey: ["task-revisions", taskId, page.cursor], queryFn: () => tasksApi.listRevisions(taskId, { limit: 20, cursor: page.cursor }) });
-  const update = useMutation({ mutationFn: (status: DeliveryStatus) => tasksApi.updateStatus(taskId, status), onSuccess: async () => { toast.success("任务状态已更新"); await Promise.all([client.invalidateQueries({ queryKey: ["task", taskId] }), client.invalidateQueries({ queryKey: ["tasks"] })]); }, onError: (error: Error) => toast.error(error.message) });
+  const versions = useQuery({
+    queryKey: ["delivery-versions", taskId, page.cursor],
+    queryFn: () => deliveryWorkflowApi.listVersions(taskId, { limit: 20, cursor: page.cursor }),
+  });
+  const [diffVersion, setDiffVersion] = useState<DeliveryRequestVersion | null>(null);
+  const [restoreVersion, setRestoreVersion] = useState<DeliveryRequestVersion | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [contentOpen, setContentOpen] = useState(false);
+  const [contentTitle, setContentTitle] = useState("");
+  const [contentDescription, setContentDescription] = useState("");
+  const versionDiff = useQuery({
+    queryKey: ["delivery-version-diff", taskId, workspace.data?.published.id, diffVersion?.id],
+    queryFn: () => deliveryWorkflowApi.diffVersions(taskId, workspace.data!.published.id, diffVersion!.id),
+    enabled: Boolean(workspace.data && diffVersion),
+  });
+  const changeDetail = useQuery({
+    queryKey: ["delivery-change", taskId, workspace.data?.change?.id],
+    queryFn: () => deliveryWorkflowApi.getChange(taskId, workspace.data!.change!.id),
+    enabled: Boolean(workspace.data?.change),
+  });
 
-  const columns = useMemo<ColumnDef<DeliveryRevision>[]>(() => [
-    { header: "修订", cell: ({ row }) => <span className="wl-revision">REV.{String(row.original.revision_number).padStart(2, "0")}</span> },
-    { header: "标题", accessorKey: "title" },
-    { header: "变更摘要", cell: ({ row }) => <span className="wl-clamp" title={row.original.change_summary ?? ""}>{row.original.change_summary ?? "—"}</span> },
-    { header: "提交用户", cell: ({ row }) => <code title={row.original.user_id}>{shortId(row.original.user_id)}</code> },
-    { header: "提交时间", cell: ({ row }) => formatDate(row.original.created_at) },
-  ], []);
+  const updateStatus = useMutation({
+    mutationFn: () => tasksApi.updateStatus(taskId, "completed", task.data!.lock_version),
+    onSuccess: async () => {
+      toast.success("交付任务已标记为完成");
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["task", taskId] }),
+        client.invalidateQueries({ queryKey: ["tasks"] }),
+      ]);
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  const updateContent = useMutation({
+    mutationFn: () => {
+      if (!task.data) throw new Error("需求信息尚未加载");
+      const title = contentTitle.trim();
+      if (!title) throw new Error("需求标题不能为空");
+      return tasksApi.updateContent(taskId, {
+        title,
+        description: contentDescription,
+        expected_lock_version: task.data.lock_version,
+      });
+    },
+    onSuccess: async (updated) => {
+      client.setQueryData(["task", taskId], updated);
+      setContentOpen(false);
+      toast.success("需求信息已保存");
+      await client.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  const commandChange = useMutation({
+    mutationFn: ({ change, action, feedbackText }: { change: DeliveryRequestChange; action: "confirm" | "request_changes" | "withdraw"; feedbackText?: string }) =>
+      deliveryWorkflowApi.commandChange(
+        taskId,
+        change.id,
+        action === "confirm"
+          ? { action, expected_lock_version: change.lock_version, candidate_version_id: change.candidate_version_id }
+          : action === "request_changes"
+            ? { action, expected_lock_version: change.lock_version, feedback: feedbackText!.trim() }
+            : { action, expected_lock_version: change.lock_version },
+      ),
+    onSuccess: async (change) => {
+      setFeedbackOpen(false);
+      setFeedback("");
+      toast.success(change.status === "applied" ? "双方已确认，候选版本已发布" : "审批状态已更新");
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["delivery-workspace", taskId] }),
+        client.invalidateQueries({ queryKey: ["delivery-change", taskId] }),
+        client.invalidateQueries({ queryKey: ["delivery-changes", taskId] }),
+        client.invalidateQueries({ queryKey: ["task", taskId] }),
+        client.invalidateQueries({ queryKey: ["task-graph", taskId] }),
+        client.invalidateQueries({ queryKey: ["tasks"] }),
+      ]);
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  const restore = useMutation({
+    mutationFn: async (version: DeliveryRequestVersion) => {
+      if (!workspace.data) throw new Error("工作区尚未加载");
+      const lease = await deliveryWorkflowApi.acquireLease(taskId);
+      try {
+        return await deliveryWorkflowApi.restoreVersion(taskId, version.id, {
+          expected_current_version_id: workspace.data.current.id,
+          lease_token: lease.lease_token,
+        });
+      } finally {
+        try {
+          await deliveryWorkflowApi.releaseLease(taskId, lease.lease_token);
+        } catch {
+          // Lease expiry is the final fallback.
+        }
+      }
+    },
+    onSuccess: async () => {
+      setRestoreVersion(null);
+      toast.success("历史内容已复制为新的当前版本");
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["delivery-workspace", taskId] }),
+        client.invalidateQueries({ queryKey: ["delivery-versions", taskId] }),
+        client.invalidateQueries({ queryKey: ["tasks"] }),
+      ]);
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const columns: ColumnDef<DeliveryRequestVersion>[] = [
+    {
+      header: "版本",
+      cell: ({ row }) => (
+        <div className="wl-version-cell">
+          <strong>{row.original.name || shortId(row.original.id)}</strong>
+          <span>{versionMarkers(row.original, workspace.data)}</span>
+        </div>
+      ),
+    },
+    { header: "图规模", cell: ({ row }) => `${row.original.version_payload.graph.nodes.length} 节点 / ${row.original.version_payload.graph.edges.length} 连线` },
+    { header: "版本说明", cell: ({ row }) => <span className="wl-clamp" title={row.original.description ?? ""}>{row.original.description ?? (row.original.is_autosaved ? "自动保存" : "—")}</span> },
+    { header: "创建者", cell: ({ row }) => <span className="wl-revision">{row.original.created_by_type.toUpperCase()} {row.original.created_by_id ? shortId(row.original.created_by_id) : "SYSTEM"}</span> },
+    { header: "创建时间", cell: ({ row }) => formatDate(row.original.created_at) },
+    {
+      id: "actions",
+      header: "操作",
+      cell: ({ row }) => (
+        <div className="wl-row-actions">
+          <Button variant="ghost" size="icon" title="与已发布版本比较" onClick={() => setDiffVersion(row.original)}><GitCompareArrows size={16} /></Button>
+          <Button variant="ghost" size="icon" title="恢复为新的当前版本" disabled={row.original.id === workspace.data?.current.id} onClick={() => setRestoreVersion(row.original)}><RotateCcw size={16} /></Button>
+        </div>
+      ),
+    },
+  ];
 
   if (task.isLoading) return <div className="wl-centered-state"><div className="wl-pulse-ring" /><p>正在读取任务快照…</p></div>;
   if (task.error || !task.data) return <div className="wl-centered-state"><div className="wl-error-code">ERR</div><h1>无法读取任务</h1><p>{task.error instanceof Error ? task.error.message : "任务不存在"}</p><Button asChild variant="secondary"><Link to="/tasks">返回任务列表</Link></Button></div>;
 
+  const change = workspace.data?.change ?? null;
+  const openContentEditor = () => {
+    setContentTitle(task.data.title);
+    setContentDescription(task.data.description);
+    setContentOpen(true);
+  };
   return (
     <>
       <div className="wl-detail-nav"><Button asChild variant="ghost"><Link to="/tasks"><ArrowLeft size={16} /> 返回任务列表</Link></Button><span>DELIVERY_REQUEST // {task.data.id}</span></div>
       <header className="wl-detail-hero">
-        <div><div className="wl-eyebrow">04 / DELIVERY / SNAPSHOT</div><h1>{task.data.title}</h1><div className="wl-detail-status"><StatusBadge status={task.data.status} /><span>REV.{task.data.current_revision_number}</span></div></div>
-        <label className="wl-status-control"><span>变更交付状态</span><Select value={task.data.status} onChange={(event) => update.mutate(event.target.value as DeliveryStatus)} disabled={update.isPending}>{statuses.map((value) => <option key={value} value={value}>{value}</option>)}</Select></label>
+        <div><div className="wl-eyebrow">04 / DELIVERY / CURRENT REQUEST</div><h1>{task.data.title}</h1><div className="wl-detail-status"><StatusBadge status={task.data.status} />{task.data.current_version_id !== task.data.published_version_id ? <span>UNPUBLISHED WORKSPACE</span> : <span>WORKSPACE SYNCED</span>}</div></div>
+        <div className="wl-detail-hero__actions"><Button variant="secondary" onClick={openContentEditor}><Pencil size={16} />编辑需求信息</Button>{task.data.status === "developing" ? <Button onClick={() => updateStatus.mutate()} disabled={updateStatus.isPending}><Check size={16} />标记交付完成</Button> : null}</div>
       </header>
       <section className="wl-detail-grid">
-        <article className="wl-panel wl-description-panel"><div className="wl-panel__marker">REQUIREMENT SNAPSHOT</div><h2>需求描述</h2><p>{task.data.description || "暂无描述"}</p></article>
-        <aside className="wl-panel wl-meta-panel"><div className="wl-panel__marker">ENTITY METADATA</div><dl><div><dt><Network size={15} />组织</dt><dd>{task.data.organization_id}</dd></div><div><dt><Fingerprint size={15} />分组</dt><dd>{task.data.task_group_id}</dd></div><div><dt><FileClock size={15} />创建时间</dt><dd>{formatDate(task.data.created_at)}</dd></div><div><dt>GRAPH REV</dt><dd>{task.data.graph_revision}</dd></div></dl></aside>
+        <article className="wl-panel wl-description-panel"><div className="wl-panel__marker">DISPLAY CONTENT</div><h2>需求说明</h2><p>{task.data.description || "暂无描述"}</p></article>
+        <aside className="wl-panel wl-meta-panel"><div className="wl-panel__marker">ENTITY METADATA</div><dl><div><dt><Network size={15} />组织</dt><dd>{task.data.organization_id}</dd></div><div><dt><Fingerprint size={15} />分组</dt><dd>{task.data.task_group_id}</dd></div><div><dt><FileClock size={15} />创建时间</dt><dd>{formatDate(task.data.created_at)}</dd></div><div><dt>PUBLISHED</dt><dd>{shortId(task.data.published_version_id)}</dd></div></dl></aside>
       </section>
-      <div className="wl-section-title wl-section-title--graph"><div><span>DELIVERY TECH TREE</span><h2>任务图</h2></div><div className="wl-graph-section-actions"><small>{graph.data ? `${graph.data.nodes.length} NODES / ${graph.data.edges.length} LINKS / REV.${graph.data.revision}` : "GRAPH CHANNEL"}</small><Button asChild size="sm"><Link to="/tasks/$taskId/graph" params={{ taskId }}><PencilRuler size={15} />打开图编辑器</Link></Button></div></div>
-      <section className="wl-panel wl-graph-viewer-panel">
-        <div className="wl-panel__marker">READ-ONLY GRAPH VIEW</div>
-        {graph.isLoading ? <div className="wl-graph-loading">正在读取任务图…</div> : graph.data ? <TaskGraphViewer graph={graph.data} /> : <div className="wl-graph-empty"><Network size={24} /><strong>任务图读取失败</strong><span>{graph.error instanceof Error ? graph.error.message : "任务图暂不可用"}</span></div>}
-      </section>
-      <div className="wl-section-title"><div><span>IMMUTABLE HISTORY</span><h2>修订记录</h2></div><small>所有内容修订只读</small></div>
-      <DataTable data={revisions.data?.items ?? []} columns={columns} loading={revisions.isLoading || revisions.isFetching} error={revisions.error instanceof Error ? revisions.error.message : undefined} hasPrevious={page.hasPrevious} hasNext={Boolean(revisions.data?.next_cursor)} onPrevious={page.previous} onNext={() => revisions.data?.next_cursor && page.next(revisions.data.next_cursor)} />
+
+      <div className="wl-section-title"><div><span>DUAL CONFIRMATION</span><h2>版本审批</h2></div><small>{change ? changeStatusLabel(change.status) : "当前没有开放审批"}</small></div>
+      <WorkflowPanel
+        change={change}
+        diff={changeDetail.data?.diff}
+        loading={workspace.isLoading || changeDetail.isLoading}
+        adminId={adminId}
+        busy={commandChange.isPending}
+        onConfirm={() => change && commandChange.mutate({ change, action: "confirm" })}
+        onRequestChanges={() => setFeedbackOpen(true)}
+        onWithdraw={() => change && commandChange.mutate({ change, action: "withdraw" })}
+      />
+
+      <div className="wl-section-title wl-section-title--graph"><div><span>DELIVERY TECH TREE</span><h2>正式任务图</h2></div><div className="wl-graph-section-actions"><small>{graph.data ? `${graph.data.nodes.length} NODES / ${graph.data.edges.length} LINKS / ${shortId(graph.data.published_version_id)}` : "GRAPH CHANNEL"}</small><Button asChild size="sm"><Link to="/tasks/$taskId/graph" params={{ taskId }}><PencilRuler size={15} />打开共享编辑器</Link></Button></div></div>
+      <section className="wl-panel wl-graph-viewer-panel"><div className="wl-panel__marker">PUBLISHED GRAPH VIEW</div>{graph.isLoading ? <div className="wl-graph-loading">正在读取任务图…</div> : graph.data ? <TaskGraphViewer graph={graph.data} /> : <div className="wl-graph-empty"><Network size={24} /><strong>任务图读取失败</strong><span>{graph.error instanceof Error ? graph.error.message : "任务图暂不可用"}</span></div>}</section>
+
+      <div className="wl-section-title"><div><span>IMMUTABLE HISTORY</span><h2>版本历史</h2></div><small>保存、比较并恢复任务图快照</small></div>
+      <DataTable data={versions.data?.items ?? []} columns={columns} loading={versions.isLoading || versions.isFetching} error={versions.error instanceof Error ? versions.error.message : undefined} hasPrevious={page.hasPrevious} hasNext={Boolean(versions.data?.next_cursor)} onPrevious={page.previous} onNext={() => versions.data?.next_cursor && page.next(versions.data.next_cursor)} />
+
+      <Dialog open={Boolean(diffVersion)} onOpenChange={(open) => !open && setDiffVersion(null)} wide title="版本差异" description={diffVersion ? `已发布版本 → ${diffVersion.name || shortId(diffVersion.id)}` : undefined}>
+        {versionDiff.isLoading ? <div className="wl-table-state">正在计算版本差异…</div> : versionDiff.data ? <VersionDiffView diff={versionDiff.data} /> : <div className="wl-table-state wl-table-state--error">{versionDiff.error instanceof Error ? versionDiff.error.message : "无法读取差异"}</div>}
+      </Dialog>
+      <Dialog open={Boolean(restoreVersion)} onOpenChange={(open) => !open && setRestoreVersion(null)} title="恢复历史版本" description="历史任务图会复制成新的当前版本，不会删除后续历史。" footer={<><Button variant="ghost" onClick={() => setRestoreVersion(null)}>取消</Button><Button onClick={() => restoreVersion && restore.mutate(restoreVersion)} disabled={restore.isPending}><RotateCcw size={15} />{restore.isPending ? "正在恢复…" : "创建恢复版本"}</Button></>}><div className="wl-warning-box"><History size={22} /><span>恢复后仍需重新提交审批，才会更新正式任务图。</span></div></Dialog>
+      <Dialog open={contentOpen} onOpenChange={setContentOpen} title="编辑需求信息" description="标题和描述会直接更新，不进入任务图版本或审批。" footer={<><Button variant="ghost" onClick={() => setContentOpen(false)}>取消</Button><Button disabled={!contentTitle.trim() || updateContent.isPending} onClick={() => updateContent.mutate()}><Pencil size={15} />{updateContent.isPending ? "正在保存…" : "保存需求信息"}</Button></>}><div className="wl-form-grid"><FormField label="需求标题"><Input value={contentTitle} maxLength={255} onChange={(event) => setContentTitle(event.target.value)} /></FormField><FormField label="需求描述"><Textarea rows={7} maxLength={20_000} value={contentDescription} onChange={(event) => setContentDescription(event.target.value)} /></FormField></div></Dialog>
+      <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen} title="要求修改候选版本" description="双方已有的确认会被清除，审批进入要求修改状态。" footer={<><Button variant="ghost" onClick={() => setFeedbackOpen(false)}>取消</Button><Button variant="danger" disabled={!feedback.trim() || commandChange.isPending} onClick={() => change && commandChange.mutate({ change, action: "request_changes", feedbackText: feedback })}><X size={15} />提交修改意见</Button></>}><Textarea rows={6} value={feedback} onChange={(event) => setFeedback(event.target.value)} placeholder="说明需要调整的任务图内容" /></Dialog>
     </>
   );
+}
+
+function WorkflowPanel({
+  change,
+  diff,
+  loading,
+  adminId,
+  busy,
+  onConfirm,
+  onRequestChanges,
+  onWithdraw,
+}: {
+  change: DeliveryRequestChange | null;
+  diff?: DeliveryRequestVersionDiff;
+  loading: boolean;
+  adminId?: string;
+  busy: boolean;
+  onConfirm: () => void;
+  onRequestChanges: () => void;
+  onWithdraw: () => void;
+}) {
+  if (loading) return <section className="wl-panel wl-workflow-panel"><div className="wl-table-state">正在同步审批状态…</div></section>;
+  if (!change) return <section className="wl-panel wl-workflow-panel wl-workflow-panel--empty"><CheckCircle2 size={24} /><div><strong>没有开放审批</strong><p>在共享编辑器保存完整版本后，可以提交用户与管理员双方确认。</p></div></section>;
+  const canConfirm = change.status === "waiting_review" && change.admin_confirmed_version_id !== change.candidate_version_id;
+  const canAct = change.status === "waiting_review" || change.status === "changes_requested";
+  const canWithdraw = canAct && change.created_by_type === "admin" && change.created_by_id === adminId;
+  return (
+    <section className="wl-panel wl-workflow-panel">
+      <div className="wl-panel__marker">CHANGE // {change.status.toUpperCase()}</div>
+      <div className="wl-workflow-summary">
+        <div><span>CANDIDATE</span><strong>{shortId(change.candidate_version_id)}</strong></div>
+        <div><span>USER CONFIRM</span><strong className={change.user_confirmed_version_id === change.candidate_version_id ? "is-ok" : ""}>{change.user_confirmed_version_id === change.candidate_version_id ? "CONFIRMED" : "WAITING"}</strong></div>
+        <div><span>ADMIN CONFIRM</span><strong className={change.admin_confirmed_version_id === change.candidate_version_id ? "is-ok" : ""}>{change.admin_confirmed_version_id === change.candidate_version_id ? "CONFIRMED" : "WAITING"}</strong></div>
+        <div><span>CHANGES</span><strong>{diff ? `${diff.nodes.added.length + diff.nodes.removed.length + diff.nodes.updated.length} NODES / ${diff.edges.added.length + diff.edges.removed.length + diff.edges.updated.length} EDGES` : "—"}</strong></div>
+      </div>
+      {change.feedback ? <div className="wl-workflow-feedback"><span>修改意见</span><p>{change.feedback}</p></div> : null}
+      {canAct ? <div className="wl-workflow-actions"><Button onClick={onConfirm} disabled={!canConfirm || busy}><Check size={15} />确认候选版本</Button><Button variant="secondary" onClick={onRequestChanges} disabled={busy}><Send size={15} />要求修改</Button>{canWithdraw ? <Button variant="ghost" onClick={onWithdraw} disabled={busy}>撤回审批</Button> : null}</div> : null}
+    </section>
+  );
+}
+
+function VersionDiffView({ diff }: { diff: DeliveryRequestVersionDiff }) {
+  return (
+    <div className="wl-version-diff">
+      <div><span>新增节点</span><strong>{diff.nodes.added.length}</strong></div>
+      <div><span>修改节点</span><strong>{diff.nodes.updated.length}</strong></div>
+      <div><span>删除节点</span><strong>{diff.nodes.removed.length}</strong></div>
+      <div><span>新增连线</span><strong>{diff.edges.added.length}</strong></div>
+      <div><span>修改连线</span><strong>{diff.edges.updated.length}</strong></div>
+      <div><span>删除连线</span><strong>{diff.edges.removed.length}</strong></div>
+    </div>
+  );
+}
+
+function versionMarkers(version: DeliveryRequestVersion, workspace?: DeliveryRequestWorkspace): string {
+  const markers: string[] = [];
+  if (version.id === workspace?.current.id) markers.push("CURRENT");
+  if (version.id === workspace?.published.id) markers.push("PUBLISHED");
+  if (version.id === workspace?.change?.candidate_version_id) markers.push("CANDIDATE");
+  if (version.is_autosaved) markers.push("AUTOSAVE");
+  return markers.join(" · ") || "HISTORY";
+}
+
+function changeStatusLabel(status: DeliveryRequestChange["status"]): string {
+  return { waiting_review: "等待双方确认", changes_requested: "已要求修改", applied: "已发布", withdrawn: "已撤回" }[status];
 }

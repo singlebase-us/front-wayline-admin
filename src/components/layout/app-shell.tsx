@@ -1,7 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import {
-  Activity,
   Building2,
   ChevronRight,
   CircleUserRound,
@@ -31,7 +30,6 @@ const navigation = [
   { to: "/developers" as const, label: "开发者管理", code: "DEV", icon: Code2 },
   { to: "/tasks" as const, label: "任务管理", code: "TSK", icon: Rows3 },
   { to: "/prompts" as const, label: "提示词管理", code: "AIP", icon: MessageSquareCode },
-  { to: "/analysis-results" as const, label: "分析结果", code: "AIR", icon: Activity },
 ];
 
 export function AppShell() {

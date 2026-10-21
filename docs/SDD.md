@@ -6,8 +6,8 @@ Last updated: 2026-10-21
 ## 1. Purpose
 
 Wayline Admin is an internal React administration console for authenticated Admin Users. It
-manages Hub Users, Admin Users, Organizations, Developer Profiles, Delivery Requests, AI Agent
-prompts, and AI analysis results through the public Gateway of `../back-wayline-ts`.
+manages Hub Users, Admin Users, Organizations, Developer Profiles, Delivery Requests, and AI Agent
+prompts through the public Gateway of `../back-wayline-ts`.
 
 The first release implements only operations present in the backend OpenAPI contract. Missing
 operations are not simulated and do not appear as disabled or misleading controls.
@@ -21,9 +21,8 @@ operations are not simulated and do not appear as disabled or misleading control
 | Admin Users        | Dedicated tab, status/UUID filters, create, read, update, delete | Username/email search (API unavailable) |
 | Organizations      | Search, status/owner filter, list, detail, delete              | Create, update, membership management    |
 | Developer Profiles | Search, create, read, update, avatar upload, delete            | Server-side category filter              |
-| Delivery Requests  | Status/task-ID/user-ID filters, read, status update, revision history, task-graph viewer/editor | Create, content edit, delete |
+| Delivery Requests  | Status/task/user/organization filters, independently editable display content, shared graph-version workspace, edit lease, version history/diff/restore, dual approval, task-graph viewer/editor, execution fields | Create, delete, Admin comment detail |
 | Agent Prompts       | Namespace/search, create, current list, append version, history, rollback, delete | Restore deleted key |
-| Agent Analysis Results | Organization/task filters, create, read, update output/graph payload, delete | Input/context editing |
 
 ## 3. Technology and upstream basis
 
@@ -200,8 +199,8 @@ message; request IDs remain visible for support correlation.
 - 2026-10-20: OSS binary uploads now persist a configurable `Cache-Control: max-age` policy in
   Supabase object metadata; the admin frontend continues to consume stable Gateway object URLs.
 - 2026-10-21: Delivery task graphs were added to the task detail view and a dedicated editor route.
-  React Flow provides viewport/node/edge interaction, ELK.js generates a layered left-to-right
-  layout, and persistence uses the backend mutation-preview plus draft/apply APIs.
+  React Flow provides viewport/node/edge interaction and ELK.js generates a layered left-to-right
+  layout.
 - 2026-10-21: Task-graph estimate labels now adapt from minutes to decimal `HOUR` and `DAY` values
   while keeping the API payload in integer minutes.
 - 2026-10-21: Internal node and edge refs were removed from task-graph cards and inspector panels;
@@ -217,11 +216,13 @@ message; request IDs remain visible for support correlation.
   sidebar or top bar. A toolbar control toggles the persistent shell chrome without remounting the
   graph, while all routes outside the editor continue to use the normal administration layout.
   Responsive safe-area padding keeps the expanded editor visually separated from browser edges.
-- 2026-10-21: Graph draft recovery was aligned with the backend lifecycle. Opening the editor now
-  restores an existing saved mutation and announces it; no draft is created until an explicit
-  save. Publishing can apply local changes directly without a draft; an existing stale draft is
-  updated and atomically applied. The newly published graph is promoted into the local query cache
-  before draft state is cleared, preventing the previous revision from flashing during refetch.
+- 2026-10-21: The task workflow moved to the shared n8n-like Version model. The editor acquires and
+  renews a 60-second edit lease, saves immutable task-graph snapshots, and submits a fixed candidate
+  Version for User/Admin confirmation. Delivery Request title and description save independently of
+  graph versions, leases, and approval. Version history supports graph diff and restore, while
+  execution fields are updated independently on published task nodes.
+- 2026-10-21: Legacy requirement revisions, Graph Mutations, private graph drafts, integer graph
+  revisions, and the removed Agent Analysis Result CRUD screen were deleted from the frontend.
 - 2026-10-21: Deleting a task node now cascades to every incoming and outgoing edge without
   synthesizing a replacement edge. Any temporarily disconnected predecessor is surfaced by graph
   validation and must be reconnected explicitly by the administrator. Deletion operates directly
@@ -255,23 +256,24 @@ message; request IDs remain visible for support correlation.
 | Developer batch read         | `POST /hub/api/v1/developer-profiles/batch`                                     |
 | Delivery Request list/read   | `GET /hub/api/v1/admin/delivery-requests[/{id}]`                                 |
 | Delivery status              | `PATCH /hub/api/v1/admin/delivery-requests/{id}`                                 |
-| Delivery revisions           | `GET /hub/api/v1/admin/delivery-requests/{id}/revisions`                         |
+| Delivery display content     | `PATCH /hub/api/v1/admin/delivery-requests/{id}/content`                         |
 | Task graph read              | `GET /hub/api/v1/admin/delivery-requests/{id}/task-graph`                        |
-| Task graph mutation preview  | `POST /hub/api/v1/admin/delivery-requests/{id}/task-graph/mutation-previews`     |
-| Task graph mutation apply    | `POST /hub/api/v1/admin/delivery-requests/{id}/task-graph/mutations`             |
-| Task graph draft lifecycle   | `GET/PUT/DELETE .../{id}/task-graph/draft`, `POST .../draft/{preview,apply}`      |
+| Task execution update        | `PATCH /hub/api/v1/admin/delivery-requests/{id}/task-nodes/{nodeRef}/execution`  |
+| Version workspace            | `GET /hub/api/v1/admin/delivery-requests/{id}/workspace`                         |
+| Edit lease                   | `POST/PUT/DELETE /hub/api/v1/admin/delivery-requests/{id}/edit-lease`            |
+| Version save/history/restore | `POST/GET .../{id}/versions`, `POST .../versions/{versionId}/restore`            |
+| Version diff                 | `GET /hub/api/v1/admin/delivery-requests/{id}/version-diff`                      |
+| Change approval              | `POST/GET .../{id}/changes`, `GET .../changes/{changeId}` and command endpoint  |
 | Agent Prompt list/create     | `GET/POST /ai/api/v1/admin/agent-prompts`                                       |
 | Agent Prompt read/version/delete | `GET/PATCH/DELETE /ai/api/v1/admin/agent-prompts/{key}`                     |
 | Agent Prompt history         | `GET /ai/api/v1/admin/agent-prompts/{key}/versions[/{version}]`                  |
 | Agent Prompt rollback        | `POST /ai/api/v1/admin/agent-prompts/{key}/rollback`                            |
-| Analysis Result list/create  | `GET/POST /ai/api/v1/admin/agent-analysis-results`                              |
-| Analysis Result read/update/delete | `GET/PATCH/DELETE /ai/api/v1/admin/agent-analysis-results/{id}`            |
 
 ## 13. Source organization
 
 ```text
 src/components       shared shadcn-style primitives, application shell, cursor data table
-src/features         auth, users, organizations, developers, tasks, prompts, analysis-results
+src/features         auth, users, organizations, developers, tasks, prompts
 src/hooks            debounce and cursor back-stack
 src/lib/api          environment validation, HTTP client, error normalization, service modules
 src/stores           tab-scoped authentication state

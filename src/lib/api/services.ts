@@ -3,8 +3,6 @@ import type {
   AdminIdentity,
   AdminUser,
   AdminUserListQuery,
-  AgentAnalysisResult,
-  AgentAnalysisResultListQuery,
   AgentPrompt,
   ApiResponse,
   AuthResponse,
@@ -12,7 +10,12 @@ import type {
   DeliveryListQuery,
   DeliveryRequest,
   DeliveryRequestListItem,
-  DeliveryRevision,
+  DeliveryRequestChange,
+  DeliveryRequestEditLease,
+  DeliveryRequestVersion,
+  DeliveryRequestVersionDiff,
+  DeliveryRequestVersionPayload,
+  DeliveryRequestWorkspace,
   DeliveryStatus,
   DeveloperListQuery,
   DeveloperProfile,
@@ -20,12 +23,10 @@ import type {
   HubUserListQuery,
   Organization,
   OrganizationListQuery,
+  PageQuery,
   TaskGraphDocument,
-  TaskGraphDraft,
-  TaskGraphDraftPreview,
-  TaskGraphMutationPreview,
-  TaskGraphMutationRequest,
-  TaskGraphMutationResult,
+  TaskGraphNodeStatus,
+  TaskGraphPriority,
   UserStatus,
 } from "./types";
 
@@ -151,15 +152,19 @@ export const tasksApi = {
     ),
   get: (id: string) =>
     dataOf<DeliveryRequest>(apiClient.get(`${hubBase}/delivery-requests/${id}`)),
-  updateStatus: (id: string, status: DeliveryStatus) =>
+  updateStatus: (id: string, status: DeliveryStatus, expectedLockVersion: number) =>
     dataOf<DeliveryRequest>(
-      apiClient.patch(`${hubBase}/delivery-requests/${id}`, { status }),
-    ),
-  listRevisions: (id: string, query: { limit?: number; cursor?: string }) =>
-    dataOf<CursorPage<DeliveryRevision>>(
-      apiClient.get(`${hubBase}/delivery-requests/${id}/revisions`, {
-        params: compactParams(query),
+      apiClient.patch(`${hubBase}/delivery-requests/${id}`, {
+        status,
+        expected_lock_version: expectedLockVersion,
       }),
+    ),
+  updateContent: (
+    id: string,
+    input: { title?: string; description?: string; expected_lock_version: number },
+  ) =>
+    dataOf<DeliveryRequest>(
+      apiClient.patch(`${hubBase}/delivery-requests/${id}/content`, input),
     ),
 };
 
@@ -169,25 +174,91 @@ function taskGraphPath(id: string): string {
 
 export const taskGraphsApi = {
   get: (id: string) => dataOf<TaskGraphDocument>(apiClient.get(taskGraphPath(id))),
-  getDraft: (id: string) =>
-    dataOf<TaskGraphDraft>(apiClient.get(`${taskGraphPath(id)}/draft`)),
-  saveDraft: (id: string, mutation: TaskGraphMutationRequest) =>
-    dataOf<TaskGraphDraft>(apiClient.put(`${taskGraphPath(id)}/draft`, mutation)),
-  previewDraft: (id: string) =>
-    dataOf<TaskGraphDraftPreview>(apiClient.post(`${taskGraphPath(id)}/draft/preview`)),
-  applyDraft: (id: string) =>
-    dataOf<TaskGraphMutationResult>(apiClient.post(`${taskGraphPath(id)}/draft/apply`)),
-  applyMutation: (id: string, mutation: TaskGraphMutationRequest) =>
-    dataOf<TaskGraphMutationResult>(
-      apiClient.post(`${taskGraphPath(id)}/mutations`, mutation),
+  updateExecution: (
+    id: string,
+    nodeRef: string,
+    input: {
+      status?: TaskGraphNodeStatus;
+      priority?: TaskGraphPriority;
+      planned_start_at?: string | null;
+      assignee_developer_profile_ids?: string[];
+    },
+  ) =>
+    dataOf<{ node_ref: string }>(
+      apiClient.patch(
+        `${hubBase}/delivery-requests/${id}/task-nodes/${encodeURIComponent(nodeRef)}/execution`,
+        input,
+      ),
     ),
-  deleteDraft: (id: string) =>
-    dataOf<{ delivery_request_id: string }>(
-      apiClient.delete(`${taskGraphPath(id)}/draft`),
+};
+
+function workflowPath(id: string): string {
+  return `${hubBase}/delivery-requests/${id}`;
+}
+
+export type ChangeCommand =
+  | { action: "confirm"; expected_lock_version: number; candidate_version_id: string }
+  | { action: "request_changes"; expected_lock_version: number; feedback: string }
+  | { action: "replace_candidate"; expected_lock_version: number; candidate_version_id: string }
+  | { action: "withdraw"; expected_lock_version: number };
+
+export const deliveryWorkflowApi = {
+  workspace: (id: string) =>
+    dataOf<DeliveryRequestWorkspace>(apiClient.get(`${workflowPath(id)}/workspace`)),
+  acquireLease: (id: string) =>
+    dataOf<DeliveryRequestEditLease>(apiClient.post(`${workflowPath(id)}/edit-lease`)),
+  renewLease: (id: string, leaseToken: string) =>
+    dataOf<DeliveryRequestEditLease>(
+      apiClient.put(`${workflowPath(id)}/edit-lease`, { lease_token: leaseToken }),
     ),
-  previewMutation: (id: string, mutation: TaskGraphMutationRequest) =>
-    dataOf<TaskGraphMutationPreview>(
-      apiClient.post(`${taskGraphPath(id)}/mutation-previews`, mutation),
+  releaseLease: (id: string, leaseToken: string) =>
+    dataOf<{ id: string }>(
+      apiClient.delete(`${workflowPath(id)}/edit-lease`, {
+        data: { lease_token: leaseToken },
+      }),
+    ),
+  saveVersion: (
+    id: string,
+    input: {
+      expected_current_version_id: string;
+      lease_token: string;
+      payload: DeliveryRequestVersionPayload;
+      name?: string;
+      description?: string;
+      is_autosaved?: boolean;
+    },
+  ) => dataOf<DeliveryRequestVersion>(apiClient.post(`${workflowPath(id)}/versions`, input)),
+  listVersions: (id: string, query: PageQuery) =>
+    dataOf<CursorPage<DeliveryRequestVersion>>(
+      apiClient.get(`${workflowPath(id)}/versions`, { params: compactParams(query) }),
+    ),
+  restoreVersion: (
+    id: string,
+    versionId: string,
+    input: { expected_current_version_id: string; lease_token: string },
+  ) =>
+    dataOf<DeliveryRequestVersion>(
+      apiClient.post(`${workflowPath(id)}/versions/${versionId}/restore`, input),
+    ),
+  diffVersions: (id: string, before: string, after: string) =>
+    dataOf<DeliveryRequestVersionDiff>(
+      apiClient.get(`${workflowPath(id)}/version-diff`, { params: { before, after } }),
+    ),
+  createChange: (
+    id: string,
+    input: { candidate_version_id: string; expected_published_version_id: string },
+  ) => dataOf<DeliveryRequestChange>(apiClient.post(`${workflowPath(id)}/changes`, input)),
+  listChanges: (id: string, query: PageQuery) =>
+    dataOf<CursorPage<DeliveryRequestChange>>(
+      apiClient.get(`${workflowPath(id)}/changes`, { params: compactParams(query) }),
+    ),
+  getChange: (id: string, changeId: string) =>
+    dataOf<{ change: DeliveryRequestChange; diff: DeliveryRequestVersionDiff }>(
+      apiClient.get(`${workflowPath(id)}/changes/${changeId}`),
+    ),
+  commandChange: (id: string, changeId: string, command: ChangeCommand) =>
+    dataOf<DeliveryRequestChange>(
+      apiClient.post(`${workflowPath(id)}/changes/${changeId}/commands`, command),
     ),
 };
 
@@ -210,43 +281,6 @@ export const agentPromptsApi = {
     dataOf<AgentPrompt>(apiClient.get(`${promptPath(key)}/versions/${version}`)),
   rollback: (key: string, version: number) =>
     dataOf<AgentPrompt>(apiClient.post(`${promptPath(key)}/rollback`, { version })),
-};
-
-export type AgentAnalysisResultInput = {
-  organization_id: string;
-  delivery_request_id: string;
-  delivery_request_revision_number: number;
-  base_graph_revision: number;
-  prompt_id: string;
-  input_text: string;
-  output_text: string;
-} &
-  (
-    | { result_type: "graph_document"; graph_document_payload: Record<string, unknown> }
-    | { result_type: "graph_mutation"; graph_mutation_payload: Record<string, unknown> }
-  );
-
-export type AgentAnalysisResultUpdate = {
-  output_text?: string;
-  graph_document_payload?: Record<string, unknown>;
-  graph_mutation_payload?: Record<string, unknown>;
-};
-
-export const agentAnalysisResultsApi = {
-  list: (query: AgentAnalysisResultListQuery) =>
-    dataOf<CursorPage<AgentAnalysisResult>>(
-      apiClient.get(`${aiBase}/agent-analysis-results`, { params: compactParams(query) }),
-    ),
-  get: (id: string) =>
-    dataOf<AgentAnalysisResult>(apiClient.get(`${aiBase}/agent-analysis-results/${id}`)),
-  create: (input: AgentAnalysisResultInput) =>
-    dataOf<AgentAnalysisResult>(apiClient.post(`${aiBase}/agent-analysis-results`, input)),
-  update: (id: string, input: AgentAnalysisResultUpdate) =>
-    dataOf<AgentAnalysisResult>(
-      apiClient.patch(`${aiBase}/agent-analysis-results/${id}`, input),
-    ),
-  delete: (id: string) =>
-    dataOf<{ id: string }>(apiClient.delete(`${aiBase}/agent-analysis-results/${id}`)),
 };
 
 export type { AdminIdentity };

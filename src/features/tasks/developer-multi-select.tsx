@@ -12,9 +12,11 @@ import { maximumTaskAssignees, toggleDeveloperSelection } from "./developer-sele
 export function DeveloperMultiSelect({
   value,
   onChange,
+  disabled = false,
 }: {
   value: string[];
   onChange: (developerIds: string[]) => void;
+  disabled?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -78,6 +80,7 @@ export function DeveloperMultiSelect({
         className="wl-developer-multiselect__trigger"
         aria-haspopup="listbox"
         aria-expanded={open}
+        disabled={disabled}
         onClick={() => setOpen((current) => !current)}
       >
         <span>{value.length === 0 ? "选择关联开发者" : `已选择 ${value.length} 位开发者`}</span>
@@ -97,6 +100,7 @@ export function DeveloperMultiSelect({
                 <button
                   type="button"
                   aria-label={`移除${profile ? `开发者 ${profile.name}` : "不可用的开发者"}`}
+                  disabled={disabled}
                   onClick={() => toggle(developerId)}
                 >
                   <X size={12} aria-hidden="true" />

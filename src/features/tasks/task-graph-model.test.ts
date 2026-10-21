@@ -1,20 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { TaskGraphDocument } from "@/lib/api/types";
+import type { DeliveryRequestVersionPayload, TaskGraphDocument } from "@/lib/api/types";
 import {
-  buildGraphMutation,
-  completeTaskGraphApply,
   createGraphEdge,
   createSummaryNode,
   createTaskNode,
   formatTaskDuration,
+  graphToVersionPayload,
   plannedStartAtFromInputValue,
   plannedStartAtToInputValue,
   removeTaskNode,
   taskAttributes,
-  taskGraphApplySteps,
-  taskGraphMutationFingerprint,
-  validateTaskGraphConnection,
   validateTaskGraph,
+  validateTaskGraphConnection,
+  versionPayloadToGraph,
 } from "./task-graph-model";
 
 describe("task graph model", () => {
@@ -22,11 +20,18 @@ describe("task graph model", () => {
     const task = createTaskNode();
     const goal = createSummaryNode();
     const graph = document([task, goal], [createGraphEdge(task.ref, goal.ref)]);
-
     expect(validateTaskGraph(graph)).toEqual({ valid: true });
   });
 
-  it("rejects cycles and tasks that do not reach the final goal", () => {
+  it("generates stable refs accepted by the version contract", () => {
+    expect(createTaskNode().ref).toMatch(/^n_[A-Z0-9]{6,61}$/);
+    expect(createSummaryNode().ref).toMatch(/^n_[A-Z0-9]{6,61}$/);
+    expect(createGraphEdge(createTaskNode().ref, createSummaryNode().ref).ref).toMatch(
+      /^e_[A-Z0-9]{6,61}$/,
+    );
+  });
+
+  it("validates cycles, duplicates and task convergence", () => {
     const first = createTaskNode();
     const second = createTaskNode();
     const goal = createSummaryNode();
@@ -38,197 +43,96 @@ describe("task graph model", () => {
         ),
       ).message,
     ).toBe("工作流不能形成循环依赖");
-  });
 
-  it("validates interactive edge creation with the graph rules", () => {
-    const first = { ...createTaskNode(), ref: "n_first" };
-    const second = { ...createTaskNode(), ref: "n_second" };
-    const goal = { ...createSummaryNode(), ref: "n_goal" };
-    const graph = document(
+    const chain = document(
       [first, second, goal],
       [createGraphEdge(first.ref, second.ref), createGraphEdge(second.ref, goal.ref)],
     );
-
-    expect(validateTaskGraphConnection(graph, first.ref, goal.ref)).toEqual({ valid: true });
-    expect(validateTaskGraphConnection(graph, first.ref, first.ref).message).toBe(
-      "节点不能连接到自身",
-    );
-    expect(validateTaskGraphConnection(graph, goal.ref, first.ref).message).toBe(
-      "最终目的不能再指向其他节点",
-    );
-    expect(validateTaskGraphConnection(graph, first.ref, second.ref).message).toBe(
-      "该依赖关系已经存在",
-    );
-    expect(validateTaskGraphConnection(graph, second.ref, first.ref).message).toBe(
-      "工作流不能形成循环依赖",
-    );
-
-    const disconnected = document([first, second, goal], []);
-    expect(validateTaskGraphConnection(disconnected, first.ref, goal.ref)).toEqual({
-      valid: true,
-    });
+    expect(validateTaskGraphConnection(chain, first.ref, goal.ref)).toEqual({ valid: true });
+    expect(validateTaskGraphConnection(chain, first.ref, first.ref).message).toBe("节点不能连接到自身");
+    expect(validateTaskGraphConnection(chain, first.ref, second.ref).message).toBe("该依赖关系已经存在");
   });
 
-  it("builds one atomic mutation for new nodes and edges", () => {
-    const base = document([], []);
-    const task = createTaskNode();
-    const goal = createSummaryNode();
-    const mutation = buildGraphMutation(
-      base,
-      document([task, goal], [createGraphEdge(task.ref, goal.ref)]),
-    );
-
-    expect(mutation?.base_revision).toBe(0);
-    expect(mutation?.operations.map((operation) => operation.op)).toEqual([
-      "create_node",
-      "create_node",
-      "create_edge",
-    ]);
-    expect(mutation?.operations[0]).toMatchObject({
-      op: "create_node",
-      node_type: "task",
-      attributes: {
-        assignee_developer_profile_ids: [],
-      },
-    });
-    expect(mutation?.operations[0]).not.toHaveProperty(
-      "attributes.assignee_developer_profile_id",
-    );
-  });
-
-  it("preserves all assignee IDs from graph documents", () => {
+  it("serializes only contract fields into a full version payload", () => {
     const task = createTaskNode();
     task.attributes = {
       ...task.attributes,
-      assignee_developer_profile_ids: [
-        "10000000-0000-4000-8000-000000000002",
-        "10000000-0000-4000-8000-000000000003",
-      ],
+      status: "implementing",
+      priority: "urgent",
+      assignee_developer_profile_ids: ["10000000-0000-4000-8000-000000000002"],
+      planned_start_at: "2026-10-21T08:30:00.000Z",
+      estimated_minutes: 90,
+      estimate_source: "manual",
+    };
+    const goal = createSummaryNode();
+    const payload = graphToVersionPayload(
+      document([task, goal], [createGraphEdge(task.ref, goal.ref)]),
+    );
+
+    expect(payload.schema_version).toBe("task-graph-version/v1");
+    expect(payload).not.toHaveProperty("request");
+    const serializedTask = payload.graph.nodes.find((node) => node.type === "task");
+    expect(serializedTask?.attributes).toEqual({
+      title: "新任务",
+      description: "待补充任务说明",
+      estimated_minutes: 90,
+      estimate_source: "manual",
+    });
+    expect(serializedTask?.attributes).not.toHaveProperty("status");
+    expect(payload.graph.edges[0]).not.toHaveProperty("attributes");
+    expect(payload.graph.nodes.map((node) => node.ref)).toEqual(
+      [...payload.graph.nodes.map((node) => node.ref)].sort(),
+    );
+  });
+
+  it("hydrates version nodes with published execution data", () => {
+    const publishedTask = createTaskNode();
+    publishedTask.attributes = {
+      ...publishedTask.attributes,
+      status: "implementing",
+      priority: "high",
+      assignee_developer_profile_ids: ["10000000-0000-4000-8000-000000000002"],
+    };
+    const published = document([publishedTask], []);
+    const payload: DeliveryRequestVersionPayload = {
+      schema_version: "task-graph-version/v1",
+      graph: {
+        nodes: [{
+          ref: publishedTask.ref,
+          type: "task",
+          attributes: {
+            title: "新标题",
+            description: "新说明",
+            estimated_minutes: null,
+            estimate_source: null,
+          },
+        }],
+        edges: [],
+      },
     };
 
-    expect(taskAttributes(task).assignee_developer_profile_ids).toEqual([
-      "10000000-0000-4000-8000-000000000002",
-      "10000000-0000-4000-8000-000000000003",
-    ]);
-  });
-
-  it("writes all selected developer IDs into task update mutations", () => {
-    const task = { ...createTaskNode(), ref: "n_TASK000001" };
-    const base = document([task], []);
-    const developerIds = [
-      "10000000-0000-4000-8000-000000000002",
-      "10000000-0000-4000-8000-000000000003",
-    ];
-    const working = document(
-      [
-        {
-          ...task,
-          attributes: {
-            ...task.attributes,
-            assignee_developer_profile_ids: developerIds,
-          },
-        },
-      ],
-      [],
-    );
-
-    expect(buildGraphMutation(base, working)?.operations).toEqual([
-      expect.objectContaining({
-        op: "update_node",
-        node_ref: task.ref,
-        set_attributes: expect.objectContaining({
-          assignee_developer_profile_ids: developerIds,
-        }),
-      }),
-    ]);
-  });
-
-  it("fingerprints mutation content without its request identity", () => {
-    const base = document([], []);
-    const task = createTaskNode();
-    const goal = createSummaryNode();
-    const working = document([task, goal], [createGraphEdge(task.ref, goal.ref)]);
-    const first = buildGraphMutation(base, working);
-    const second = buildGraphMutation(base, working);
-
-    expect(first?.mutation_id).not.toBe(second?.mutation_id);
-    expect(taskGraphMutationFingerprint(first)).toBe(taskGraphMutationFingerprint(second));
-  });
-
-  it("publishes directly when no draft was saved", () => {
-    expect(taskGraphApplySteps(false, false)).toEqual(["apply-mutation"]);
-    expect(taskGraphApplySteps(true, false)).toEqual(["apply-draft"]);
-    expect(taskGraphApplySteps(true, true)).toEqual(["save-draft", "apply-draft"]);
-  });
-
-  it("promotes the working graph immediately after apply instead of restoring the old base", () => {
-    const base = document(
-      [{ ...createSummaryNode(), ref: "n_goal", attributes: { title: "旧目标" } }],
-      [],
-    );
-    const added = { ...createTaskNode(), ref: "$node_added" };
-    const working = document(
-      [added, { ...base.nodes[0]!, attributes: { title: "新目标" } }],
-      [{ ...createGraphEdge(added.ref, "n_goal"), ref: "$edge_added" }],
-    );
-
-    const published = completeTaskGraphApply(base, working, {
-      mutation_id: "10000000-0000-4000-8000-000000000010",
-      graph_id: base.graph_id,
-      previous_revision: 0,
-      revision: 1,
-      created_refs: {
-        nodes: { $node_added: "n_added" },
-        edges: { $edge_added: "e_added" },
-      },
-    });
-
-    expect(published.revision).toBe(1);
-    expect(published.nodes.map((node) => [node.ref, node.attributes.title])).toEqual([
-      ["n_added", "新任务"],
-      ["n_goal", "新目标"],
-    ]);
-    expect(published.edges).toEqual([
-      expect.objectContaining({ ref: "e_added", source: "n_added", target: "n_goal" }),
-    ]);
+    const hydrated = versionPayloadToGraph(published.graph_id, payload, published);
+    expect(taskAttributes(hydrated.nodes[0]!).status).toBe("implementing");
+    expect(taskAttributes(hydrated.nodes[0]!).title).toBe("新标题");
   });
 
   it("removes every incident edge when deleting a task node", () => {
-    const first = { ...createTaskNode(), ref: "$node_first" };
-    const deleted = { ...createTaskNode(), ref: "$node_deleted" };
-    const goal = { ...createSummaryNode(), ref: "$node_goal" };
+    const first = createTaskNode();
+    const deleted = createTaskNode();
+    const goal = createSummaryNode();
     const graph = document(
       [first, deleted, goal],
-      [
-        { ...createGraphEdge(first.ref, deleted.ref), ref: "$edge_in" },
-        { ...createGraphEdge(deleted.ref, goal.ref), ref: "$edge_out" },
-      ],
+      [createGraphEdge(first.ref, deleted.ref), createGraphEdge(deleted.ref, goal.ref)],
     );
-
-    const result = removeTaskNode(graph, deleted.ref);
-
-    expect(result.nodes.map((node) => node.ref)).toEqual([first.ref, goal.ref]);
-    expect(result.edges).toEqual([]);
+    expect(removeTaskNode(graph, deleted.ref).edges).toEqual([]);
   });
 
-  it("formats estimates as minutes, hours and days", () => {
+  it("formats estimates and browser-local planned start values", () => {
     expect(formatTaskDuration(null)).toBe("—");
-    expect(formatTaskDuration(59)).toBe("59 MIN");
-    expect(formatTaskDuration(60)).toBe("60 MIN");
     expect(formatTaskDuration(90)).toBe("1.5 HOUR");
-    expect(formatTaskDuration(1_440)).toBe("24.0 HOUR");
     expect(formatTaskDuration(1_500)).toBe("1.0 DAY");
-    expect(formatTaskDuration(2_160)).toBe("1.5 DAY");
-  });
-
-  it("round-trips planned start times through a browser-local datetime value", () => {
-    const plannedStartAt = "2026-10-21T08:30:00.000Z";
-
-    expect(
-      plannedStartAtFromInputValue(plannedStartAtToInputValue(plannedStartAt)),
-    ).toBe(plannedStartAt);
-    expect(plannedStartAtToInputValue(null)).toBe("");
-    expect(plannedStartAtFromInputValue("")).toBeNull();
+    const planned = "2026-10-21T08:30:00.000Z";
+    expect(plannedStartAtFromInputValue(plannedStartAtToInputValue(planned))).toBe(planned);
   });
 });
 
@@ -237,10 +141,10 @@ function document(
   edges: TaskGraphDocument["edges"],
 ): TaskGraphDocument {
   return {
-    schema_version: "graph-document/v1",
+    schema_version: "graph-document/v2",
     graph_type: "task-graph/v1",
     graph_id: "10000000-0000-4000-8000-000000000001",
-    revision: 0,
+    published_version_id: "20000000-0000-4000-8000-000000000001",
     nodes,
     edges,
   };

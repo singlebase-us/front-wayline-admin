@@ -1,8 +1,7 @@
 import type {
+  DeliveryRequestVersionPayload,
   TaskGraphDocument,
   TaskGraphEdge,
-  TaskGraphMutationResult,
-  TaskGraphMutationRequest,
   TaskGraphNode,
   TaskGraphSummaryAttributes,
   TaskGraphTaskAttributes,
@@ -11,37 +10,6 @@ import type {
 export interface GraphValidation {
   valid: boolean;
   message?: string;
-}
-
-export type TaskGraphApplyStep = "apply-mutation" | "save-draft" | "apply-draft";
-
-export function taskGraphApplySteps(
-  draftStored: boolean,
-  hasUnsavedDraftChanges: boolean,
-): TaskGraphApplyStep[] {
-  if (!draftStored) return ["apply-mutation"];
-  return hasUnsavedDraftChanges ? ["save-draft", "apply-draft"] : ["apply-draft"];
-}
-
-export function completeTaskGraphApply(
-  _base: TaskGraphDocument,
-  working: TaskGraphDocument,
-  result: TaskGraphMutationResult,
-): TaskGraphDocument {
-  const nodeRef = (ref: string) => result.created_refs.nodes[ref] ?? ref;
-  const edgeRef = (ref: string) => result.created_refs.edges[ref] ?? ref;
-  return {
-    ...working,
-    graph_id: result.graph_id,
-    revision: result.revision,
-    nodes: working.nodes.map((node) => ({ ...node, ref: nodeRef(node.ref) })),
-    edges: working.edges.map((edge) => ({
-      ...edge,
-      ref: edgeRef(edge.ref),
-      source: nodeRef(edge.source),
-      target: nodeRef(edge.target),
-    })),
-  };
 }
 
 export function taskAttributes(node: TaskGraphNode): TaskGraphTaskAttributes {
@@ -96,7 +64,7 @@ export function plannedStartAtFromInputValue(value: string): string | null {
 
 export function createTaskNode(): TaskGraphNode {
   return {
-    ref: localRef("node"),
+    ref: stableRef("node"),
     type: "task",
     attributes: {
       title: "新任务",
@@ -108,19 +76,21 @@ export function createTaskNode(): TaskGraphNode {
       estimated_minutes: null,
       estimate_source: null,
     } satisfies TaskGraphTaskAttributes,
+    metadata: { comment_count: 0 },
   };
 }
 
 export function createSummaryNode(): TaskGraphNode {
   return {
-    ref: localRef("node"),
+    ref: stableRef("node"),
     type: "summary",
     attributes: { title: "最终目的" } satisfies TaskGraphSummaryAttributes,
+    metadata: { comment_count: 0 },
   };
 }
 
 export function createGraphEdge(source: string, target: string): TaskGraphEdge {
-  return { ref: localRef("edge"), source, target, attributes: {} };
+  return { ref: stableRef("edge"), source, target, attributes: {} };
 }
 
 export function removeTaskNode(
@@ -136,28 +106,87 @@ export function removeTaskNode(
   };
 }
 
-export function prepareWorkingGraph(
-  base: TaskGraphDocument,
-  source: TaskGraphDocument = base,
-): TaskGraphDocument {
-  const baseNodeRefs = new Set(base.nodes.map((node) => node.ref));
-  const baseEdgeRefs = new Set(base.edges.map((edge) => edge.ref));
-  const nodeRefs = new Map<string, string>();
-  const nodes = source.nodes.map((node) => {
-    const ref = baseNodeRefs.has(node.ref) ? node.ref : localRef("node");
-    nodeRefs.set(node.ref, ref);
-    return { ...node, ref, attributes: { ...node.attributes } };
-  });
-  const edges = source.edges.map((edge) => ({
-    ...edge,
-    ref: baseEdgeRefs.has(edge.ref) ? edge.ref : localRef("edge"),
-    source: nodeRefs.get(edge.source) ?? edge.source,
-    target: nodeRefs.get(edge.target) ?? edge.target,
-    attributes: {},
+export function prepareWorkingGraph(source: TaskGraphDocument): TaskGraphDocument {
+  const nodes = source.nodes.map((node) => ({
+    ...node,
+    attributes: { ...node.attributes },
+    metadata: { ...node.metadata },
   }));
-
   if (!nodes.some((node) => node.type === "summary")) nodes.push(createSummaryNode());
-  return { ...base, nodes, edges };
+  return {
+    ...source,
+    nodes,
+    edges: source.edges.map((edge) => ({ ...edge, attributes: {} })),
+  };
+}
+
+export function versionPayloadToGraph(
+  graphId: string,
+  payload: DeliveryRequestVersionPayload,
+  published: TaskGraphDocument,
+): TaskGraphDocument {
+  const publishedNodes = new Map(published.nodes.map((node) => [node.ref, node]));
+  return {
+    schema_version: "graph-document/v2",
+    graph_type: "task-graph/v1",
+    graph_id: graphId,
+    published_version_id: published.published_version_id,
+    nodes: payload.graph.nodes.map((node) => {
+      const runtime = publishedNodes.get(node.ref);
+      if (node.type === "summary") {
+        return {
+          ref: node.ref,
+          type: "summary" as const,
+          attributes: { ...node.attributes },
+          metadata: runtime?.metadata ?? { comment_count: 0 },
+        };
+      }
+      const runtimeAttributes = runtime?.type === "task" ? taskAttributes(runtime) : null;
+      return {
+        ref: node.ref,
+        type: "task" as const,
+        attributes: {
+          ...node.attributes,
+          status: runtimeAttributes?.status ?? "not_started",
+          priority: runtimeAttributes?.priority ?? "medium",
+          assignee_developer_profile_ids:
+            runtimeAttributes?.assignee_developer_profile_ids ?? [],
+          planned_start_at: runtimeAttributes?.planned_start_at ?? null,
+        },
+        metadata: runtime?.metadata ?? { comment_count: 0 },
+      };
+    }),
+    edges: payload.graph.edges.map((edge) => ({ ...edge, attributes: {} })),
+  };
+}
+
+export function graphToVersionPayload(
+  graph: TaskGraphDocument,
+): DeliveryRequestVersionPayload {
+  return {
+    schema_version: "task-graph-version/v1",
+    graph: {
+      nodes: graph.nodes
+        .map((node) =>
+          node.type === "summary"
+            ? { ref: node.ref, type: "summary" as const, attributes: summaryAttributes(node) }
+            : {
+                ref: node.ref,
+                type: "task" as const,
+                attributes: {
+                  title: taskAttributes(node).title,
+                  description: taskAttributes(node).description,
+                  estimated_minutes: taskAttributes(node).estimated_minutes,
+                  estimate_source: taskAttributes(node).estimate_source,
+                },
+              },
+        )
+        .sort((left, right) => left.ref.localeCompare(right.ref)),
+      edges: graph.edges
+        .map(({ ref, source, target }) => ({ ref, source, target }))
+        .sort((left, right) => left.ref.localeCompare(right.ref)),
+    },
+  };
 }
 
 export function validateTaskGraph(graph: TaskGraphDocument): GraphValidation {
@@ -171,6 +200,13 @@ export function validateTaskGraph(graph: TaskGraphDocument): GraphValidation {
     if (!nodeTitle(node).trim()) return invalid("所有节点都必须填写标题");
     if (node.type === "task" && !taskAttributes(node).description.trim()) {
       return invalid(`任务「${nodeTitle(node)}」需要填写说明`);
+    }
+    if (
+      node.type === "task" &&
+      (taskAttributes(node).estimated_minutes === null) !==
+        (taskAttributes(node).estimate_source === null)
+    ) {
+      return invalid(`任务「${nodeTitle(node)}」的工时与估算来源必须同时填写`);
     }
   }
 
@@ -190,6 +226,9 @@ export function validateTaskGraph(graph: TaskGraphDocument): GraphValidation {
   }
   if ((adjacency.get(summary.ref)?.length ?? 0) > 0) {
     return invalid("最终目的必须位于最右侧，不能再指向其他节点");
+  }
+  if (graph.nodes.some((node) => node.type === "task" && adjacency.get(node.ref)?.length === 0)) {
+    return invalid("每个任务都必须通向最终目的");
   }
 
   const indegrees = new Map(graph.nodes.map((node) => [node.ref, 0]));
@@ -256,112 +295,9 @@ export function validateTaskGraphConnection(
   return { valid: true };
 }
 
-export function buildGraphMutation(
-  base: TaskGraphDocument,
-  working: TaskGraphDocument,
-): TaskGraphMutationRequest | null {
-  const operations: TaskGraphMutationRequest["operations"] = [];
-  let operationNumber = 0;
-  const opId = (name: string) => `op_${String(++operationNumber).padStart(3, "0")}_${name}`;
-  const baseNodes = new Map(base.nodes.map((node) => [node.ref, node]));
-  const workingNodes = new Map(working.nodes.map((node) => [node.ref, node]));
-  const baseEdges = new Map(base.edges.map((edge) => [edge.ref, edge]));
-  const workingEdges = new Map(working.edges.map((edge) => [edge.ref, edge]));
-
-  for (const edge of base.edges) {
-    if (!workingEdges.has(edge.ref)) {
-      operations.push({ op_id: opId("delete_edge"), op: "delete_edge", edge_ref: edge.ref });
-    }
-  }
-  for (const node of base.nodes) {
-    if (!workingNodes.has(node.ref)) {
-      operations.push({ op_id: opId("delete_node"), op: "delete_node", node_ref: node.ref });
-    }
-  }
-  for (const node of working.nodes) {
-    const previous = baseNodes.get(node.ref);
-    if (!previous) continue;
-    const attributes = normalizedAttributes(node);
-    if (JSON.stringify(attributes) !== JSON.stringify(normalizedAttributes(previous))) {
-      operations.push({
-        op_id: opId("update_node"),
-        op: "update_node",
-        node_ref: node.ref,
-        set_attributes: attributes,
-        unset_attributes: [],
-      });
-    }
-  }
-  for (const node of working.nodes) {
-    if (baseNodes.has(node.ref)) continue;
-    if (node.type === "summary") {
-      operations.push({
-        op_id: opId("create_goal"),
-        op: "create_node",
-        local_ref: ensureLocalRef(node.ref, "node"),
-        node_type: "summary",
-        attributes: summaryAttributes(node),
-      });
-    } else {
-      operations.push({
-        op_id: opId("create_task"),
-        op: "create_node",
-        local_ref: ensureLocalRef(node.ref, "node"),
-        node_type: "task",
-        attributes: taskAttributes(node),
-      });
-    }
-  }
-  for (const edge of working.edges) {
-    if (baseEdges.has(edge.ref)) continue;
-    operations.push({
-      op_id: opId("create_edge"),
-      op: "create_edge",
-      local_ref: ensureLocalRef(edge.ref, "edge"),
-      source_ref: edge.source,
-      target_ref: edge.target,
-      attributes: {},
-    });
-  }
-
-  if (operations.length === 0) return null;
-  return {
-    schema_version: "graph-mutation/v1",
-    graph_type: "task-graph/v1",
-    graph_id: base.graph_id,
-    base_revision: base.revision,
-    mutation_id: crypto.randomUUID(),
-    summary: `管理员编辑任务图：${operations.length} 项变更`,
-    operations,
-  };
-}
-
-export function taskGraphMutationFingerprint(
-  mutation: TaskGraphMutationRequest | null,
-): string | null {
-  if (!mutation) return null;
-  return JSON.stringify({
-    schema_version: mutation.schema_version,
-    graph_type: mutation.graph_type,
-    graph_id: mutation.graph_id,
-    base_revision: mutation.base_revision,
-    summary: mutation.summary,
-    operations: mutation.operations,
-  });
-}
-
-function normalizedAttributes(
-  node: TaskGraphNode,
-): TaskGraphTaskAttributes | TaskGraphSummaryAttributes {
-  return node.type === "summary" ? summaryAttributes(node) : taskAttributes(node);
-}
-
-function localRef(type: "node" | "edge"): string {
-  return `$${type}_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
-}
-
-function ensureLocalRef(ref: string, type: "node" | "edge"): string {
-  return ref.startsWith(`$${type}_`) ? ref : localRef(type);
+function stableRef(type: "node" | "edge"): string {
+  const prefix = type === "node" ? "n_" : "e_";
+  return `${prefix}${crypto.randomUUID().replaceAll("-", "").toUpperCase()}`;
 }
 
 function invalid(message: string): GraphValidation {
@@ -369,7 +305,7 @@ function invalid(message: string): GraphValidation {
 }
 
 function stringAttribute(value: unknown, fallback: string): string {
-  return typeof value === "string" && value.trim() ? value : fallback;
+  return typeof value === "string" ? value : fallback;
 }
 
 function stringArrayAttribute(value: unknown): string[] {

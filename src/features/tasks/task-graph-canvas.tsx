@@ -18,7 +18,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkNode } from "elkjs/lib/elk-api";
-import { Flag, Timer, UserRoundX, Zap } from "lucide-react";
+import { Flag, MessageSquare, Timer, UserRoundX, Zap } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { DeveloperAvatar } from "@/features/developers/developer-avatar";
 import { developersApi } from "@/lib/api/services";
@@ -283,6 +283,7 @@ export function TaskGraphEditorCanvas({
   onInit,
   connectionSourceId,
   connectableTargetIds,
+  editable,
 }: {
   nodes: TaskFlowNode[];
   edges: TaskFlowEdge[];
@@ -294,11 +295,12 @@ export function TaskGraphEditorCanvas({
   onInit: (instance: ReactFlowInstance<TaskFlowNode, TaskFlowEdge>) => void;
   connectionSourceId: string | null;
   connectableTargetIds: ReadonlySet<string>;
+  editable: boolean;
 }) {
   const assignees = useTaskGraphAssignees(nodes.map((node) => node.data.entity));
   return (
     <connectionContext.Provider
-      value={{ editable: true, sourceId: connectionSourceId, targetIds: connectableTargetIds }}
+      value={{ editable, sourceId: connectionSourceId, targetIds: connectableTargetIds }}
     >
       <assigneeContext.Provider value={assignees}>
         <div className="wl-graph-canvas wl-graph-canvas--editor">
@@ -312,6 +314,7 @@ export function TaskGraphEditorCanvas({
             onEdgeClick={(_, edge) => onEdgeSelect(edge.id)}
             onPaneClick={onPaneClick}
             onInit={onInit}
+            nodesDraggable={editable}
             panOnDrag
             selectionOnDrag={false}
             fitView
@@ -375,6 +378,7 @@ function TaskGraphNodeCard({ data, selected }: NodeProps<TaskFlowNode>) {
       <footer>
         <span><Zap size={11} />{statusLabel(attributes.status)}</span>
         <span><Timer size={11} />{formatTaskDuration(attributes.estimated_minutes)}</span>
+        {node.metadata.comment_count > 0 ? <span><MessageSquare size={11} />{node.metadata.comment_count}</span> : null}
       </footer>
       {handles.source ? <Handle type="source" position={Position.Right} title="拖动以添加连线" isConnectable={handles.connectable} /> : null}
     </article>

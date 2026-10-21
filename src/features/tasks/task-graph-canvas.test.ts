@@ -94,10 +94,10 @@ describe("task graph canvas layout", () => {
 
 function graphFixture(): TaskGraphDocument {
   return {
-    schema_version: "graph-document/v1",
+    schema_version: "graph-document/v2",
     graph_type: "task-graph/v1",
     graph_id: "10000000-0000-4000-8000-000000000001",
-    revision: 1,
+    published_version_id: "20000000-0000-4000-8000-000000000001",
     nodes: [
       {
         ref: "n_task",
@@ -112,8 +112,9 @@ function graphFixture(): TaskGraphDocument {
           estimated_minutes: 90,
           estimate_source: "manual",
         },
+        metadata: { comment_count: 2 },
       },
-      { ref: "n_goal", type: "summary", attributes: { title: "最终目的" } },
+      { ref: "n_goal", type: "summary", attributes: { title: "最终目的" }, metadata: { comment_count: 0 } },
     ],
     edges: [
       { ref: "e_task_goal", source: "n_task", target: "n_goal", attributes: {} },

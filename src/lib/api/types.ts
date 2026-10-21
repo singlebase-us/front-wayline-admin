@@ -1,11 +1,7 @@
 export type UserStatus = "active" | "disabled";
 export type OrganizationStatus = "active" | "suspended" | "archived";
 export type DeliveryStatus =
-  | "pending_analysis"
-  | "agent_analyzing"
-  | "analysis_failed"
-  | "needs_revision"
-  | "confirming"
+  | "planning"
   | "developing"
   | "completed";
 
@@ -83,8 +79,9 @@ export interface DeliveryRequest {
   title: string;
   description: string;
   status: DeliveryStatus;
-  current_revision_number: number;
-  graph_revision: number;
+  current_version_id: string;
+  published_version_id: string;
+  lock_version: number;
   user_id: string;
   created_at: string;
   updated_at: string;
@@ -92,18 +89,6 @@ export interface DeliveryRequest {
 
 export interface DeliveryRequestListItem extends DeliveryRequest {
   organization_name: string;
-}
-
-export interface DeliveryRevision {
-  id: string;
-  delivery_request_id: string;
-  revision_number: number;
-  title: string;
-  description: string;
-  change_summary: string | null;
-  user_id: string;
-  created_at: string;
-  updated_at: string;
 }
 
 export type TaskGraphNodeStatus = "not_started" | "designing" | "implementing" | "completed";
@@ -129,6 +114,7 @@ export interface TaskGraphNode {
   ref: string;
   type: "task" | "summary";
   attributes: Record<string, unknown>;
+  metadata: { comment_count: number };
 }
 
 export interface TaskGraphEdge {
@@ -139,94 +125,111 @@ export interface TaskGraphEdge {
 }
 
 export interface TaskGraphDocument {
-  schema_version: "graph-document/v1";
+  schema_version: "graph-document/v2";
   graph_type: "task-graph/v1";
   graph_id: string;
-  revision: number;
+  published_version_id: string;
   nodes: TaskGraphNode[];
   edges: TaskGraphEdge[];
 }
 
-export type TaskGraphOperation =
-  | {
-      op_id: string;
-      op: "create_node";
-      local_ref: string;
-      node_type: "task";
-      attributes: TaskGraphTaskAttributes;
-    }
-  | {
-      op_id: string;
-      op: "create_node";
-      local_ref: string;
-      node_type: "summary";
-      attributes: TaskGraphSummaryAttributes;
-    }
-  | {
-      op_id: string;
-      op: "update_node";
-      node_ref: string;
-      set_attributes: Partial<TaskGraphTaskAttributes> | TaskGraphSummaryAttributes;
-      unset_attributes: Array<"planned_start_at" | "estimated_minutes" | "estimate_source">;
-    }
-  | { op_id: string; op: "delete_node"; node_ref: string }
-  | {
-      op_id: string;
-      op: "create_edge";
-      local_ref: string;
-      source_ref: string;
-      target_ref: string;
-      attributes: Record<string, never>;
-    }
-  | { op_id: string; op: "delete_edge"; edge_ref: string };
-
-export interface TaskGraphMutationRequest {
-  schema_version: "graph-mutation/v1";
-  graph_type: "task-graph/v1";
-  graph_id: string;
-  base_revision: number;
-  mutation_id: string;
-  summary: string;
-  operations: TaskGraphOperation[];
-}
-
-export interface TaskGraphMutationPreview {
-  valid: true;
-  graph_id: string;
-  base_revision: number;
-  resulting_revision: number;
-  diff: {
-    created_nodes: string[];
-    updated_nodes: string[];
-    deleted_nodes: string[];
-    created_edges: string[];
-    updated_edges: string[];
-    deleted_edges: string[];
+export interface DeliveryRequestVersionPayload {
+  schema_version: "task-graph-version/v1";
+  graph: {
+    nodes: Array<
+      | {
+          ref: string;
+          type: "task";
+          attributes: Pick<
+            TaskGraphTaskAttributes,
+            "title" | "description" | "estimated_minutes" | "estimate_source"
+          >;
+        }
+      | { ref: string; type: "summary"; attributes: TaskGraphSummaryAttributes }
+    >;
+    edges: Array<{ ref: string; source: string; target: string }>;
   };
 }
 
-export interface TaskGraphDraftPreview extends TaskGraphMutationPreview {
-  graph: TaskGraphDocument;
+export interface DeliveryRequestVersion {
+  id: string;
+  delivery_request_id: string;
+  version_payload: DeliveryRequestVersionPayload;
+  content_hash: string;
+  name: string | null;
+  description: string | null;
+  is_autosaved: boolean;
+  source_agent_analysis_id: string | null;
+  created_by_type: "user" | "admin" | "agent" | "system";
+  created_by_id: string | null;
+  created_at: string;
 }
 
-export interface TaskGraphDraft {
+export type DeliveryRequestChangeStatus =
+  | "waiting_review"
+  | "changes_requested"
+  | "applied"
+  | "withdrawn";
+
+export interface DeliveryRequestChange {
+  id: string;
   delivery_request_id: string;
-  base_graph_revision: number;
-  mutation: TaskGraphMutationRequest;
-  created_by_admin_id: string;
-  updated_by_admin_id: string;
+  baseline_version_id: string;
+  candidate_version_id: string;
+  status: DeliveryRequestChangeStatus;
+  user_confirmed_version_id: string | null;
+  user_confirmed_at: string | null;
+  admin_confirmed_version_id: string | null;
+  admin_confirmed_by: string | null;
+  admin_confirmed_at: string | null;
+  feedback: string | null;
+  lock_version: number;
+  created_by_type: "user" | "admin" | "agent";
+  created_by_id: string;
+  updated_by_type: "user" | "admin" | "agent";
+  updated_by_id: string;
+  applied_at: string | null;
+  withdrawn_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
-export interface TaskGraphMutationResult {
-  mutation_id: string;
-  graph_id: string;
-  previous_revision: number;
-  revision: number;
-  created_refs: {
-    nodes: Record<string, string>;
-    edges: Record<string, string>;
+export interface DeliveryRequestLeaseSummary {
+  editor_type: string;
+  editor_id: string;
+  expires_at: string;
+}
+
+export interface DeliveryRequestEditLease extends DeliveryRequestLeaseSummary {
+  delivery_request_id: string;
+  lease_token: string;
+  acquired_at: string;
+  updated_at: string;
+}
+
+export interface DeliveryRequestWorkspace {
+  current: DeliveryRequestVersion;
+  published: DeliveryRequestVersion;
+  change: DeliveryRequestChange | null;
+  lease: DeliveryRequestLeaseSummary | null;
+}
+
+export interface DeliveryRequestVersionDiff {
+  nodes: {
+    added: DeliveryRequestVersionPayload["graph"]["nodes"];
+    removed: DeliveryRequestVersionPayload["graph"]["nodes"];
+    updated: Array<{
+      before: DeliveryRequestVersionPayload["graph"]["nodes"][number];
+      after: DeliveryRequestVersionPayload["graph"]["nodes"][number];
+    }>;
+  };
+  edges: {
+    added: DeliveryRequestVersionPayload["graph"]["edges"];
+    removed: DeliveryRequestVersionPayload["graph"]["edges"];
+    updated: Array<{
+      before: DeliveryRequestVersionPayload["graph"]["edges"][number];
+      after: DeliveryRequestVersionPayload["graph"]["edges"][number];
+    }>;
   };
 }
 
@@ -239,33 +242,6 @@ export interface AgentPrompt {
   created_at: string;
   deleted_at: string | null;
 }
-
-interface AgentAnalysisResultBase {
-  id: string;
-  organization_id: string;
-  delivery_request_id: string;
-  delivery_request_revision_number: number;
-  base_graph_revision: number;
-  prompt_id: string;
-  input_text: string;
-  output_text: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export type AgentAnalysisResult = AgentAnalysisResultBase &
-  (
-    | {
-        result_type: "graph_document";
-        graph_document_payload: Record<string, unknown>;
-        graph_mutation_payload: null;
-      }
-    | {
-        result_type: "graph_mutation";
-        graph_document_payload: null;
-        graph_mutation_payload: Record<string, unknown>;
-      }
-  );
 
 export interface PageQuery {
   limit?: number;
@@ -294,10 +270,6 @@ export interface DeveloperListQuery extends PageQuery {
 export interface DeliveryListQuery extends PageQuery {
   id?: string;
   user_id?: string;
-  status?: DeliveryStatus;
-}
-
-export interface AgentAnalysisResultListQuery extends PageQuery {
   organization_id?: string;
-  delivery_request_id?: string;
+  status?: DeliveryStatus;
 }
