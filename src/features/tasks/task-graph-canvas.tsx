@@ -385,40 +385,44 @@ function TaskGraphNodeCard({ data, selected }: NodeProps<TaskFlowNode>) {
   const diffClass = visualChange ? `is-diff-${visualChange.kind}` : "";
   if (node.type === "summary") {
     return (
-      <article className={`wl-graph-node wl-graph-node--summary ${selected ? "is-selected" : ""} ${connectionClass} ${diffClass}`}>
+      <div className="wl-graph-node-frame wl-graph-node-frame--summary">
+        <article className={`wl-graph-node wl-graph-node--summary ${selected ? "is-selected" : ""} ${connectionClass} ${diffClass}`}>
+          {handles.target ? <Handle type="target" position={Position.Left} title="连接到最终目的" isConnectable={handles.connectable} /> : null}
+          <div className="wl-graph-node__code">FINAL OBJECTIVE</div>
+          <Flag size={18} />
+          <strong className={isChanged(visualChange, "title") ? "is-diff-value" : ""}>{nodeTitle(node)}</strong>
+          <span>所有交付路径在此汇合</span>
+        </article>
         {visualChange ? <DiffLabel kind={visualChange.kind} /> : null}
-        {handles.target ? <Handle type="target" position={Position.Left} title="连接到最终目的" isConnectable={handles.connectable} /> : null}
-        <div className="wl-graph-node__code">FINAL OBJECTIVE</div>
-        <Flag size={18} />
-        <strong className={isChanged(visualChange, "title") ? "is-diff-value" : ""}>{nodeTitle(node)}</strong>
-        <span>所有交付路径在此汇合</span>
-      </article>
+      </div>
     );
   }
 
   const attributes = taskAttributes(node);
   return (
-    <article
-      className={`wl-graph-node wl-graph-node--${attributes.status} ${selected ? "is-selected" : ""} ${connectionClass} ${diffClass}`}
-    >
+    <div className="wl-graph-node-frame">
+      <article
+        className={`wl-graph-node wl-graph-node--${attributes.status} ${selected ? "is-selected" : ""} ${connectionClass} ${diffClass}`}
+      >
+        {handles.target ? <Handle type="target" position={Position.Left} title="作为后续任务" isConnectable={handles.connectable} /> : null}
+        <div className="wl-graph-node__head">
+          <span>{attributes.priority.toUpperCase()}</span>
+          <AssigneeAvatars
+            assigneeIds={attributes.assignee_developer_profile_ids}
+            profiles={assignees}
+          />
+        </div>
+        <strong className={isChanged(visualChange, "title") ? "is-diff-value" : ""}>{attributes.title}</strong>
+        <p className={isChanged(visualChange, "description") ? "is-diff-value" : ""}>{attributes.description}</p>
+        <footer>
+          <span><Zap size={11} />{statusLabel(attributes.status)}</span>
+          <span className={isChanged(visualChange, "estimated_minutes") || isChanged(visualChange, "estimate_source") ? "is-diff-value" : ""}><Timer size={11} />{formatTaskDuration(attributes.estimated_minutes)}</span>
+          {node.metadata.comment_count > 0 ? <span><MessageSquare size={11} />{node.metadata.comment_count}</span> : null}
+        </footer>
+        {handles.source ? <Handle type="source" position={Position.Right} title="拖动以添加连线" isConnectable={handles.connectable} /> : null}
+      </article>
       {visualChange ? <DiffLabel kind={visualChange.kind} /> : null}
-      {handles.target ? <Handle type="target" position={Position.Left} title="作为后续任务" isConnectable={handles.connectable} /> : null}
-      <div className="wl-graph-node__head">
-        <span>{attributes.priority.toUpperCase()}</span>
-        <AssigneeAvatars
-          assigneeIds={attributes.assignee_developer_profile_ids}
-          profiles={assignees}
-        />
-      </div>
-      <strong className={isChanged(visualChange, "title") ? "is-diff-value" : ""}>{attributes.title}</strong>
-      <p className={isChanged(visualChange, "description") ? "is-diff-value" : ""}>{attributes.description}</p>
-      <footer>
-        <span><Zap size={11} />{statusLabel(attributes.status)}</span>
-        <span className={isChanged(visualChange, "estimated_minutes") || isChanged(visualChange, "estimate_source") ? "is-diff-value" : ""}><Timer size={11} />{formatTaskDuration(attributes.estimated_minutes)}</span>
-        {node.metadata.comment_count > 0 ? <span><MessageSquare size={11} />{node.metadata.comment_count}</span> : null}
-      </footer>
-      {handles.source ? <Handle type="source" position={Position.Right} title="拖动以添加连线" isConnectable={handles.connectable} /> : null}
-    </article>
+    </div>
   );
 }
 
