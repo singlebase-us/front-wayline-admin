@@ -366,16 +366,59 @@ export function TaskGraphEditorPage() {
     onError: (error: Error) => toast.error(error.message),
   });
 
+  const updateFlowExecution = useCallback(
+    (nodeRef: string, input: ExecutionInput) => {
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === nodeRef
+            ? {
+                ...node,
+                data: {
+                  entity: {
+                    ...node.data.entity,
+                    attributes: { ...node.data.entity.attributes, ...input },
+                  },
+                },
+              }
+            : node,
+        ),
+      );
+    },
+    [setNodes],
+  );
+
   const updateExecution = useMutation({
     mutationFn: ({ nodeRef, input }: { nodeRef: string; input: ExecutionInput }) => {
-      const current = executionByRef.get(nodeRef);
+      const current = queryClient
+        .getQueryData<TaskExecutionDocument>(["task-execution", taskId])
+        ?.nodes.find((node) => node.node_ref === nodeRef);
       if (!current) throw new Error("请先保存当前结构版本，再设置执行信息");
       return taskExecutionsApi.update(taskId, nodeRef, {
         ...input,
         expected_lock_version: current.lock_version,
       });
     },
-    onSuccess: async (updated) => {
+    onMutate: async ({ nodeRef, input }) => {
+      await queryClient.cancelQueries({ queryKey: ["task-execution", taskId] });
+      const previousExecution = queryClient.getQueryData<TaskExecutionDocument>([
+        "task-execution",
+        taskId,
+      ]);
+      queryClient.setQueryData<TaskExecutionDocument>(
+        ["task-execution", taskId],
+        (current) => current && {
+          ...current,
+          nodes: current.nodes.map((node) =>
+            node.node_ref === nodeRef
+              ? { ...node, ...input, updated_at: new Date().toISOString() }
+              : node,
+          ),
+        },
+      );
+      updateFlowExecution(nodeRef, input);
+      return { previousExecution };
+    },
+    onSuccess: (updated) => {
       queryClient.setQueryData<TaskExecutionDocument>(
         ["task-execution", taskId],
         (current) => current && {
@@ -385,35 +428,36 @@ export function TaskGraphEditorPage() {
           ),
         },
       );
-      setNodes((current) =>
-        current.map((node) =>
-          node.id === updated.node_ref
-            ? {
-                ...node,
-                data: {
-                  entity: {
-                    ...node.data.entity,
-                    attributes: {
-                      ...node.data.entity.attributes,
-                      status: updated.status,
-                      priority: updated.priority,
-                      planned_start_at: updated.planned_start_at,
-                      assignee_developer_profile_ids:
-                        updated.assignee_developer_profile_ids,
-                    },
-                  },
-                },
-              }
-            : node,
-        ),
-      );
+      updateFlowExecution(updated.node_ref, {
+        status: updated.status,
+        priority: updated.priority,
+        planned_start_at: updated.planned_start_at,
+        assignee_developer_profile_ids: updated.assignee_developer_profile_ids,
+      });
       toast.success("执行信息已更新");
-      await queryClient.invalidateQueries({ queryKey: ["task-execution", taskId] });
     },
-    onError: async (error: Error) => {
+    onError: (error: Error, variables, context) => {
+      if (context?.previousExecution) {
+        queryClient.setQueryData(
+          ["task-execution", taskId],
+          context.previousExecution,
+        );
+        const previous = context.previousExecution.nodes.find(
+          (node) => node.node_ref === variables.nodeRef,
+        );
+        if (previous) {
+          updateFlowExecution(previous.node_ref, {
+            status: previous.status,
+            priority: previous.priority,
+            planned_start_at: previous.planned_start_at,
+            assignee_developer_profile_ids: previous.assignee_developer_profile_ids,
+          });
+        }
+      }
       toast.error(error.message);
-      await queryClient.invalidateQueries({ queryKey: ["task-execution", taskId] });
     },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ["task-execution", taskId] }),
   });
 
   const updateContent = useMutation({
