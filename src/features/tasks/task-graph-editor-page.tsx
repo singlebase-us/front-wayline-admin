@@ -110,15 +110,12 @@ export function TaskGraphEditorPage() {
   const [leaseMessage, setLeaseMessage] = useState<string | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<TaskFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<TaskFlowEdge>([]);
-  const [requestTitle, setRequestTitle] = useState("");
-  const [requestDescription, setRequestDescription] = useState("");
   const [versionName, setVersionName] = useState("");
   const [versionDescription, setVersionDescription] = useState("");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [connectionSourceId, setConnectionSourceId] = useState<string | null>(null);
   const installedVersionId = useRef<string | null>(null);
-  const installedRequestId = useRef<string | null>(null);
   const leaving = useRef(false);
   const knownWorkspaceLease = useRef(workspace.data?.lease);
   const flow = useRef<ReactFlowInstance<TaskFlowNode, TaskFlowEdge> | null>(null);
@@ -142,13 +139,6 @@ export function TaskGraphEditorPage() {
   useEffect(() => {
     knownWorkspaceLease.current = workspace.data?.lease;
   }, [workspace.data?.lease]);
-
-  useEffect(() => {
-    if (!task.data || installedRequestId.current === task.data.id) return;
-    installedRequestId.current = task.data.id;
-    setRequestTitle(task.data.title);
-    setRequestDescription(task.data.description);
-  }, [task.data]);
 
   useEffect(() => {
     if (!workspace.data || !graph.data || !execution.data) return;
@@ -277,10 +267,6 @@ export function TaskGraphEditorPage() {
   );
   const hasVersionMetadata = Boolean(versionName.trim() || versionDescription.trim());
   const hasPendingVersion = dirty || hasVersionMetadata;
-  const contentDirty = Boolean(
-    task.data &&
-      (requestTitle.trim() !== task.data.title || requestDescription !== task.data.description),
-  );
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null;
   const connectionSource = nodes.find((node) => node.id === connectionSourceId) ?? null;
   const executionByRef = useMemo(
@@ -460,27 +446,6 @@ export function TaskGraphEditorPage() {
       queryClient.invalidateQueries({ queryKey: ["task-execution", taskId] }),
   });
 
-  const updateContent = useMutation({
-    mutationFn: () => {
-      if (!task.data) throw new Error("需求信息尚未加载");
-      const title = requestTitle.trim();
-      if (!title) throw new Error("需求标题不能为空");
-      return tasksApi.updateContent(taskId, {
-        title,
-        description: requestDescription,
-        expected_lock_version: task.data.lock_version,
-      });
-    },
-    onSuccess: async (updated) => {
-      setRequestTitle(updated.title);
-      setRequestDescription(updated.description);
-      queryClient.setQueryData(["task", taskId], updated);
-      toast.success("需求信息已保存");
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
   const releaseAndLeave = useCallback(async () => {
     leaving.current = true;
     if (lease) {
@@ -630,8 +595,7 @@ export function TaskGraphEditorPage() {
   const busy =
     saveVersion.isPending ||
     submitReview.isPending ||
-    updateExecution.isPending ||
-    updateContent.isPending;
+    updateExecution.isPending;
   return (
     <div className="wl-graph-editor-page">
       <div className="wl-detail-nav">
@@ -641,8 +605,8 @@ export function TaskGraphEditorPage() {
       <header className="wl-graph-editor-header">
         <div>
           <div className="wl-eyebrow">04 / DELIVERY / VERSION WORKSPACE</div>
-          <h1>{requestTitle || task.data?.title || "任务图编辑器"}</h1>
-          <p>需求信息独立保存；任务图保存为不可变版本，提交后由用户与管理员共同确认。</p>
+          <h1>{task.data.title || "任务图编辑器"}</h1>
+          <p>需求信息在任务页维护；任务图保存为不可变版本，提交后由用户与管理员共同确认。</p>
         </div>
         <div className="wl-graph-editor-status">
           <span>CURRENT {shortId(workspace.data.current.id)}</span>
@@ -699,18 +663,11 @@ export function TaskGraphEditorPage() {
             <div className="wl-graph-selection-summary"><GitBranch size={22} /><strong>依赖连线</strong><p>连线随下一个 Version 保存，提交审批后才会进入正式任务图。</p></div>
           ) : (
             <RequestInspector
-              title={requestTitle}
-              description={requestDescription}
               versionName={versionName}
               versionDescription={versionDescription}
               versionEditable={Boolean(lease)}
-              contentDirty={contentDirty}
-              contentBusy={updateContent.isPending}
-              onTitleChange={setRequestTitle}
-              onDescriptionChange={setRequestDescription}
               onVersionNameChange={setVersionName}
               onVersionDescriptionChange={setVersionDescription}
-              onSaveContent={() => updateContent.mutate()}
             />
           )}
         </aside>
@@ -720,38 +677,20 @@ export function TaskGraphEditorPage() {
 }
 
 function RequestInspector({
-  title,
-  description,
   versionName,
   versionDescription,
   versionEditable,
-  contentDirty,
-  contentBusy,
-  onTitleChange,
-  onDescriptionChange,
   onVersionNameChange,
   onVersionDescriptionChange,
-  onSaveContent,
 }: {
-  title: string;
-  description: string;
   versionName: string;
   versionDescription: string;
   versionEditable: boolean;
-  contentDirty: boolean;
-  contentBusy: boolean;
-  onTitleChange: (value: string) => void;
-  onDescriptionChange: (value: string) => void;
   onVersionNameChange: (value: string) => void;
   onVersionDescriptionChange: (value: string) => void;
-  onSaveContent: () => void;
 }) {
   return (
     <div className="wl-graph-inspector__form">
-      <FormField label="需求标题"><Input value={title} maxLength={255} onChange={(event) => onTitleChange(event.target.value)} /></FormField>
-      <FormField label="需求描述"><Textarea rows={10} maxLength={20_000} value={description} onChange={(event) => onDescriptionChange(event.target.value)} /></FormField>
-      <Button variant="secondary" disabled={!contentDirty || contentBusy || !title.trim()} onClick={onSaveContent}><Save size={15} />{contentBusy ? "正在保存…" : "保存需求信息"}</Button>
-      <p className="wl-graph-inspector__note">标题和描述独立保存，不进入任务图 Version 或审批。</p>
       <div className="wl-graph-inspector__divider">NEXT VERSION // OPTIONAL</div>
       <FormField label="版本名称"><Input maxLength={255} value={versionName} disabled={!versionEditable} onChange={(event) => onVersionNameChange(event.target.value)} placeholder="例如：登录流程第一版" /></FormField>
       <FormField label="版本说明"><Textarea rows={4} maxLength={20_000} value={versionDescription} disabled={!versionEditable} onChange={(event) => onVersionDescriptionChange(event.target.value)} placeholder="说明本次任务图的主要变化" /></FormField>
