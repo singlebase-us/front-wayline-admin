@@ -33,6 +33,11 @@ import {
   nodeTitle,
   taskAttributes,
 } from "./task-graph-model";
+import type {
+  TaskGraphEdgeVisualChange,
+  TaskGraphNodeVisualChange,
+  TaskGraphVisualChanges,
+} from "./task-graph-preview";
 
 const nodeWidth = 250;
 const taskNodeHeight = 142;
@@ -49,10 +54,12 @@ const connectionContext = createContext<{
 
 export interface TaskGraphNodeData extends Record<string, unknown> {
   entity: TaskGraphNode;
+  visualChange?: TaskGraphNodeVisualChange;
 }
 
 export interface TaskGraphEdgeData extends Record<string, unknown> {
   ref: string;
+  visualChange?: TaskGraphEdgeVisualChange;
 }
 
 export type TaskFlowNode = Node<TaskGraphNodeData, "taskGraph">;
@@ -73,6 +80,7 @@ const nodeTypes = { taskGraph: TaskGraphNodeCard };
 
 export async function layoutTaskGraph(
   graph: TaskGraphDocument,
+  changes?: TaskGraphVisualChanges,
 ): Promise<{ nodes: TaskFlowNode[]; edges: TaskFlowEdge[] }> {
   const layout = await elk.layout({
     id: "task-graph",
@@ -103,9 +111,13 @@ export async function layoutTaskGraph(
 
   return {
     nodes: graph.nodes.map((node) =>
-      taskFlowNode(node, positions.get(node.ref) ?? { x: 0, y: 0 }),
+      taskFlowNode(
+        node,
+        positions.get(node.ref) ?? { x: 0, y: 0 },
+        changes?.nodes[node.ref],
+      ),
     ),
-    edges: graph.edges.map(taskFlowEdge),
+    edges: graph.edges.map((edge) => taskFlowEdge(edge, changes?.edges[edge.ref])),
   };
 }
 
@@ -154,7 +166,7 @@ export function addTaskFlowNode(
 
   return {
     nodes: [...nodes, taskFlowNode(addedNode, position)],
-    edges: [...edges, ...addedEdges.map(taskFlowEdge)],
+    edges: [...edges, ...addedEdges.map((edge) => taskFlowEdge(edge))],
   };
 }
 
@@ -193,6 +205,7 @@ function positionsOverlap(position: { x: number; y: number }, node: TaskFlowNode
 function taskFlowNode(
   entity: TaskGraphNode,
   position: { x: number; y: number },
+  visualChange?: TaskGraphNodeVisualChange,
 ): TaskFlowNode {
   return {
     id: entity.ref,
@@ -200,25 +213,44 @@ function taskFlowNode(
     position,
     width: nodeWidth,
     height: entity.type === "summary" ? summaryNodeHeight : taskNodeHeight,
-    data: { entity },
+    data: { entity, visualChange },
     sourcePosition: Position.Right,
     targetPosition: Position.Left,
   };
 }
 
-function taskFlowEdge(edge: TaskGraphEdge): TaskFlowEdge {
+function taskFlowEdge(
+  edge: TaskGraphEdge,
+  visualChange?: TaskGraphEdgeVisualChange,
+): TaskFlowEdge {
+  const color = visualChange ? diffColor(visualChange.kind) : "#00b8c6";
   return {
     id: edge.ref,
     source: edge.source,
     target: edge.target,
     type: "smoothstep",
-    data: { ref: edge.ref },
-    markerEnd: { type: MarkerType.ArrowClosed, color: "#00f0ff" },
-    style: { stroke: "#00b8c6", strokeWidth: 1.6 },
+    data: { ref: edge.ref, visualChange },
+    className: visualChange ? `wl-graph-edge--${visualChange.kind}` : undefined,
+    markerEnd: { type: MarkerType.ArrowClosed, color },
+    style: {
+      stroke: color,
+      strokeWidth: visualChange ? 2.6 : 1.6,
+      strokeDasharray: visualChange?.kind === "removed" ? "7 5" : undefined,
+    },
   };
 }
 
-export function TaskGraphViewer({ graph }: { graph: TaskGraphDocument }) {
+export function TaskGraphViewer({
+  graph,
+  changes,
+  onNodeSelect,
+  preview = false,
+}: {
+  graph: TaskGraphDocument;
+  changes?: TaskGraphVisualChanges;
+  onNodeSelect?: (nodeId: string) => void;
+  preview?: boolean;
+}) {
   const [elements, setElements] = useState<{
     nodes: TaskFlowNode[];
     edges: TaskFlowEdge[];
@@ -227,11 +259,11 @@ export function TaskGraphViewer({ graph }: { graph: TaskGraphDocument }) {
 
   useEffect(() => {
     let active = true;
-    void layoutTaskGraph(graph).then((next) => active && setElements(next));
+    void layoutTaskGraph(graph, changes).then((next) => active && setElements(next));
     return () => {
       active = false;
     };
-  }, [graph]);
+  }, [changes, graph]);
 
   if (graph.nodes.length === 0) {
     return (
@@ -248,7 +280,7 @@ export function TaskGraphViewer({ graph }: { graph: TaskGraphDocument }) {
 
   return (
     <assigneeContext.Provider value={assignees}>
-      <div className="wl-graph-canvas wl-graph-canvas--viewer">
+      <div className={`wl-graph-canvas wl-graph-canvas--viewer ${preview ? "wl-graph-canvas--preview" : ""}`}>
         <ReactFlow
           nodes={elements.nodes}
           edges={elements.edges}
@@ -256,6 +288,7 @@ export function TaskGraphViewer({ graph }: { graph: TaskGraphDocument }) {
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable
+          onNodeClick={onNodeSelect ? (_, node) => onNodeSelect(node.id) : undefined}
           panOnDrag
           fitView
           fitViewOptions={{ padding: 0.18 }}
@@ -338,6 +371,7 @@ export function TaskGraphEditorCanvas({
 
 function TaskGraphNodeCard({ data, selected }: NodeProps<TaskFlowNode>) {
   const node = data.entity;
+  const visualChange = data.visualChange;
   const assignees = useContext(assigneeContext);
   const connection = useContext(connectionContext);
   const handles = taskGraphHandlePolicy(connection.editable, node.type);
@@ -348,13 +382,15 @@ function TaskGraphNodeCard({ data, selected }: NodeProps<TaskFlowNode>) {
         ? "is-connection-target"
         : "is-connection-blocked"
     : "";
+  const diffClass = visualChange ? `is-diff-${visualChange.kind}` : "";
   if (node.type === "summary") {
     return (
-      <article className={`wl-graph-node wl-graph-node--summary ${selected ? "is-selected" : ""} ${connectionClass}`}>
+      <article className={`wl-graph-node wl-graph-node--summary ${selected ? "is-selected" : ""} ${connectionClass} ${diffClass}`}>
+        {visualChange ? <DiffLabel kind={visualChange.kind} /> : null}
         {handles.target ? <Handle type="target" position={Position.Left} title="连接到最终目的" isConnectable={handles.connectable} /> : null}
         <div className="wl-graph-node__code">FINAL OBJECTIVE</div>
         <Flag size={18} />
-        <strong>{nodeTitle(node)}</strong>
+        <strong className={isChanged(visualChange, "title") ? "is-diff-value" : ""}>{nodeTitle(node)}</strong>
         <span>所有交付路径在此汇合</span>
       </article>
     );
@@ -363,8 +399,9 @@ function TaskGraphNodeCard({ data, selected }: NodeProps<TaskFlowNode>) {
   const attributes = taskAttributes(node);
   return (
     <article
-      className={`wl-graph-node wl-graph-node--${attributes.status} ${selected ? "is-selected" : ""} ${connectionClass}`}
+      className={`wl-graph-node wl-graph-node--${attributes.status} ${selected ? "is-selected" : ""} ${connectionClass} ${diffClass}`}
     >
+      {visualChange ? <DiffLabel kind={visualChange.kind} /> : null}
       {handles.target ? <Handle type="target" position={Position.Left} title="作为后续任务" isConnectable={handles.connectable} /> : null}
       <div className="wl-graph-node__head">
         <span>{attributes.priority.toUpperCase()}</span>
@@ -373,16 +410,35 @@ function TaskGraphNodeCard({ data, selected }: NodeProps<TaskFlowNode>) {
           profiles={assignees}
         />
       </div>
-      <strong>{attributes.title}</strong>
-      <p>{attributes.description}</p>
+      <strong className={isChanged(visualChange, "title") ? "is-diff-value" : ""}>{attributes.title}</strong>
+      <p className={isChanged(visualChange, "description") ? "is-diff-value" : ""}>{attributes.description}</p>
       <footer>
         <span><Zap size={11} />{statusLabel(attributes.status)}</span>
-        <span><Timer size={11} />{formatTaskDuration(attributes.estimated_minutes)}</span>
+        <span className={isChanged(visualChange, "estimated_minutes") || isChanged(visualChange, "estimate_source") ? "is-diff-value" : ""}><Timer size={11} />{formatTaskDuration(attributes.estimated_minutes)}</span>
         {node.metadata.comment_count > 0 ? <span><MessageSquare size={11} />{node.metadata.comment_count}</span> : null}
       </footer>
       {handles.source ? <Handle type="source" position={Position.Right} title="拖动以添加连线" isConnectable={handles.connectable} /> : null}
     </article>
   );
+}
+
+function DiffLabel({ kind }: { kind: TaskGraphNodeVisualChange["kind"] }) {
+  return <div className={`wl-graph-node__diff-label wl-graph-node__diff-label--${kind}`}>{diffLabel(kind)}</div>;
+}
+
+function isChanged(
+  change: TaskGraphNodeVisualChange | undefined,
+  field: TaskGraphNodeVisualChange["changedFields"][number],
+): boolean {
+  return change?.kind === "updated" && change.changedFields.includes(field);
+}
+
+function diffLabel(kind: TaskGraphNodeVisualChange["kind"]): string {
+  return { added: "新增", removed: "删除", updated: "修改" }[kind];
+}
+
+function diffColor(kind: TaskGraphNodeVisualChange["kind"]): string {
+  return { added: "#05ffa1", removed: "#ff2a6d", updated: "#fcee0a" }[kind];
 }
 
 function AssigneeAvatars({
@@ -463,5 +519,6 @@ function statusLabel(status: ReturnType<typeof taskAttributes>["status"]): strin
 }
 
 function miniMapColor(node: TaskFlowNode): string {
+  if (node.data.visualChange) return diffColor(node.data.visualChange.kind);
   return node.data.entity.type === "summary" ? "#fcee0a" : "#00f0ff";
 }

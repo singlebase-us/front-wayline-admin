@@ -10,6 +10,7 @@ interface DialogProps {
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  graphPreview?: boolean;
 }
 
 export function Dialog({
@@ -20,12 +21,13 @@ export function Dialog({
   children,
   footer,
   wide,
+  graphPreview,
 }: DialogProps) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="wl-dialog-overlay" />
-        <DialogPrimitive.Content className={`wl-dialog ${wide ? "wl-dialog--wide" : ""}`}>
+        <DialogPrimitive.Content className={`wl-dialog ${wide ? "wl-dialog--wide" : ""} ${graphPreview ? "wl-dialog--graph-preview" : ""}`}>
           <div className="wl-dialog__index">SYS.MODAL / ACTIVE</div>
           <DialogPrimitive.Title className="wl-dialog__title">{title}</DialogPrimitive.Title>
           {description ? (

@@ -10,6 +10,7 @@ import {
   GitCompareArrows,
   History,
   Network,
+  ScanSearch,
   Pencil,
   PencilRuler,
   RotateCcw,
@@ -37,6 +38,7 @@ import type {
   DeliveryRequestChange,
   DeliveryRequestVersion,
   DeliveryRequestVersionDiff,
+  DeliveryRequestVersionPayload,
   DeliveryRequestWorkspace,
   DeliveryStatus,
 } from "@/lib/api/types";
@@ -44,6 +46,11 @@ import { formatDate, shortId } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
 import { TaskGraphViewer } from "./task-graph-canvas";
 import { hydrateGraphExecution } from "./task-graph-model";
+import {
+  buildTaskGraphApprovalPreview,
+  type TaskGraphNodeDiffField,
+  type TaskGraphNodeVisualChange,
+} from "./task-graph-preview";
 
 export function TaskDetailPage() {
   const { taskId } = useParams({ from: "/authenticated/tasks/$taskId" });
@@ -65,6 +72,8 @@ export function TaskDetailPage() {
   const [contentOpen, setContentOpen] = useState(false);
   const [contentTitle, setContentTitle] = useState("");
   const [contentDescription, setContentDescription] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewNodeRef, setPreviewNodeRef] = useState<string | null>(null);
   const versionDiff = useQuery({
     queryKey: ["delivery-version-diff", taskId, workspace.data?.published.id, diffVersion?.id],
     queryFn: () => deliveryWorkflowApi.diffVersions(taskId, workspace.data!.published.id, diffVersion!.id),
@@ -81,6 +90,14 @@ export function TaskDetailPage() {
       : null,
     [execution.data, graph.data],
   );
+  const approvalPreview = useMemo(() => {
+    if (!graph.data || !changeDetail.data?.diff) return null;
+    const preview = buildTaskGraphApprovalPreview(graph.data, changeDetail.data.diff);
+    return {
+      ...preview,
+      graph: execution.data ? hydrateGraphExecution(preview.graph, execution.data) : preview.graph,
+    };
+  }, [changeDetail.data, execution.data, graph.data]);
 
   const updateStatus = useMutation({
     mutationFn: (status: DeliveryStatus) => {
@@ -205,6 +222,15 @@ export function TaskDetailPage() {
     setContentDescription(task.data.description);
     setContentOpen(true);
   };
+  const openApprovalPreview = () => {
+    if (!approvalPreview) return;
+    setPreviewNodeRef(
+      Object.keys(approvalPreview.changes.nodes).find(
+        (ref) => approvalPreview.changes.nodes[ref]?.kind === "updated",
+      ) ?? Object.keys(approvalPreview.changes.nodes)[0] ?? null,
+    );
+    setPreviewOpen(true);
+  };
   return (
     <>
       <div className="wl-detail-nav"><Button asChild variant="ghost"><Link to="/tasks"><ArrowLeft size={16} /> 返回任务列表</Link></Button><span>DELIVERY_REQUEST // {task.data.id}</span></div>
@@ -227,6 +253,7 @@ export function TaskDetailPage() {
         onConfirm={() => change && commandChange.mutate({ change, action: "confirm" })}
         onRequestChanges={() => setFeedbackOpen(true)}
         onWithdraw={() => change && commandChange.mutate({ change, action: "withdraw" })}
+        onPreview={approvalPreview ? openApprovalPreview : undefined}
       />
 
       <div className="wl-section-title wl-section-title--graph"><div><span>DELIVERY TECH TREE</span><h2>正式任务图</h2></div><div className="wl-graph-section-actions"><small>{graph.data ? `${graph.data.nodes.length} NODES / ${graph.data.edges.length} LINKS / ${shortId(graph.data.published_version_id)}` : "GRAPH CHANNEL"}</small><Button asChild size="sm"><Link to="/tasks/$taskId/graph" params={{ taskId }}><PencilRuler size={15} />打开共享编辑器</Link></Button></div></div>
@@ -237,6 +264,17 @@ export function TaskDetailPage() {
 
       <Dialog open={Boolean(diffVersion)} onOpenChange={(open) => !open && setDiffVersion(null)} wide title="版本差异" description={diffVersion ? `已发布版本 → ${diffVersion.name || shortId(diffVersion.id)}` : undefined}>
         {versionDiff.isLoading ? <div className="wl-table-state">正在计算版本差异…</div> : versionDiff.data ? <VersionDiffView diff={versionDiff.data} /> : <div className="wl-table-state wl-table-state--error">{versionDiff.error instanceof Error ? versionDiff.error.message : "无法读取差异"}</div>}
+      </Dialog>
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen} graphPreview title="预览审批内容" description={change ? `正式版本 ${shortId(change.baseline_version_id)} → 候选版本 ${shortId(change.candidate_version_id)}` : undefined}>
+        {approvalPreview ? (
+          <ApprovalPreview
+            preview={approvalPreview}
+            selectedNodeRef={previewNodeRef}
+            onNodeSelect={setPreviewNodeRef}
+          />
+        ) : (
+          <div className="wl-table-state">正在生成审批预览…</div>
+        )}
       </Dialog>
       <Dialog open={Boolean(restoreVersion)} onOpenChange={(open) => !open && setRestoreVersion(null)} title="恢复历史版本" description="历史任务图会复制成新的当前版本，不会删除后续历史。" footer={<><Button variant="ghost" onClick={() => setRestoreVersion(null)}>取消</Button><Button onClick={() => restoreVersion && restore.mutate(restoreVersion)} disabled={restore.isPending}><RotateCcw size={15} />{restore.isPending ? "正在恢复…" : "创建恢复版本"}</Button></>}><div className="wl-warning-box"><History size={22} /><span>恢复后仍需重新提交审批，才会更新正式任务图。</span></div></Dialog>
       <Dialog open={contentOpen} onOpenChange={setContentOpen} title="编辑需求信息" description="标题和描述会直接更新，不进入任务图版本或审批。" footer={<><Button variant="ghost" onClick={() => setContentOpen(false)}>取消</Button><Button disabled={!contentTitle.trim() || updateContent.isPending} onClick={() => updateContent.mutate()}><Pencil size={15} />{updateContent.isPending ? "正在保存…" : "保存需求信息"}</Button></>}><div className="wl-form-grid"><FormField label="需求标题"><Input value={contentTitle} maxLength={255} onChange={(event) => setContentTitle(event.target.value)} /></FormField><FormField label="需求描述"><Textarea rows={7} maxLength={20_000} value={contentDescription} onChange={(event) => setContentDescription(event.target.value)} /></FormField></div></Dialog>
@@ -254,6 +292,7 @@ function WorkflowPanel({
   onConfirm,
   onRequestChanges,
   onWithdraw,
+  onPreview,
 }: {
   change: DeliveryRequestChange | null;
   diff?: DeliveryRequestVersionDiff;
@@ -263,6 +302,7 @@ function WorkflowPanel({
   onConfirm: () => void;
   onRequestChanges: () => void;
   onWithdraw: () => void;
+  onPreview?: () => void;
 }) {
   if (loading) return <section className="wl-panel wl-workflow-panel"><div className="wl-table-state">正在同步审批状态…</div></section>;
   if (!change) return <section className="wl-panel wl-workflow-panel wl-workflow-panel--empty"><CheckCircle2 size={24} /><div><strong>没有开放审批</strong><p>在共享编辑器保存完整版本后，可以提交用户与管理员双方确认。</p></div></section>;
@@ -279,9 +319,107 @@ function WorkflowPanel({
         <div><span>CHANGES</span><strong>{diff ? `${diff.nodes.added.length + diff.nodes.removed.length + diff.nodes.updated.length} NODES / ${diff.edges.added.length + diff.edges.removed.length + diff.edges.updated.length} EDGES` : "—"}</strong></div>
       </div>
       {change.feedback ? <div className="wl-workflow-feedback"><span>修改意见</span><p>{change.feedback}</p></div> : null}
-      {canAct ? <div className="wl-workflow-actions"><Button onClick={onConfirm} disabled={!canConfirm || busy}><Check size={15} />确认候选版本</Button><Button variant="secondary" onClick={onRequestChanges} disabled={busy}><Send size={15} />要求修改</Button>{canWithdraw ? <Button variant="ghost" onClick={onWithdraw} disabled={busy}>撤回审批</Button> : null}</div> : null}
+      {onPreview || canAct ? <div className="wl-workflow-actions">{onPreview ? <Button variant="secondary" onClick={onPreview}><ScanSearch size={15} />预览审批内容</Button> : null}{canAct ? <><Button onClick={onConfirm} disabled={!canConfirm || busy}><Check size={15} />确认候选版本</Button><Button variant="secondary" onClick={onRequestChanges} disabled={busy}><Send size={15} />要求修改</Button>{canWithdraw ? <Button variant="ghost" onClick={onWithdraw} disabled={busy}>撤回审批</Button> : null}</> : null}</div> : null}
     </section>
   );
+}
+
+function ApprovalPreview({
+  preview,
+  selectedNodeRef,
+  onNodeSelect,
+}: {
+  preview: ReturnType<typeof buildTaskGraphApprovalPreview>;
+  selectedNodeRef: string | null;
+  onNodeSelect: (nodeRef: string) => void;
+}) {
+  const nodeChange = selectedNodeRef ? preview.changes.nodes[selectedNodeRef] : undefined;
+  const changedNodeCount = Object.keys(preview.changes.nodes).length;
+  const changedEdgeCount = Object.keys(preview.changes.edges).length;
+  return (
+    <div className="wl-approval-preview">
+      <div className="wl-approval-preview__toolbar">
+        <div className="wl-approval-preview__legend">
+          <span className="is-added"><i />新增</span>
+          <span className="is-removed"><i />删除</span>
+          <span className="is-updated"><i />修改后的值</span>
+        </div>
+        <strong>{changedNodeCount} 个节点变化 / {changedEdgeCount} 条连线变化</strong>
+      </div>
+      <div className="wl-approval-preview__layout">
+        <TaskGraphViewer
+          graph={preview.graph}
+          changes={preview.changes}
+          onNodeSelect={onNodeSelect}
+          preview
+        />
+        <ApprovalNodeDiff change={nodeChange} />
+      </div>
+    </div>
+  );
+}
+
+function ApprovalNodeDiff({ change }: { change?: TaskGraphNodeVisualChange }) {
+  if (!change) {
+    return <aside className="wl-approval-preview__inspector"><div className="wl-graph-selection-summary"><ScanSearch size={22} /><strong>选择变化节点</strong><p>点击图中的彩色节点，查看本次审批涉及的具体字段和值。</p></div></aside>;
+  }
+  return (
+    <aside className="wl-approval-preview__inspector">
+      <div className="wl-approval-preview__inspector-head">
+        <span>{change.kind === "added" ? "ADDED NODE" : change.kind === "removed" ? "REMOVED NODE" : "UPDATED NODE"}</span>
+        <strong>{change.after?.ref ?? change.before?.ref}</strong>
+      </div>
+      <div className="wl-approval-preview__fields">
+        {change.changedFields.map((field) => (
+          <div key={field} className={`is-${change.kind}`}>
+            <span>{nodeDiffFieldLabel(field)}</span>
+            {change.kind === "updated" ? (
+              <div className="wl-approval-preview__value-change">
+                <del>{formatNodeDiffValue(change.before, field)}</del>
+                <strong>{formatNodeDiffValue(change.after, field)}</strong>
+              </div>
+            ) : (
+              <strong>{formatNodeDiffValue(change.after ?? change.before, field)}</strong>
+            )}
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+function nodeDiffFieldLabel(field: TaskGraphNodeDiffField): string {
+  return {
+    type: "节点类型",
+    title: "标题",
+    description: "描述",
+    estimated_minutes: "预估时间",
+    estimate_source: "预估来源",
+  }[field];
+}
+
+function formatNodeDiffValue(
+  node: DeliveryRequestVersionPayload["graph"]["nodes"][number] | undefined,
+  field: TaskGraphNodeDiffField,
+): string {
+  if (!node) return "—";
+  const value = nodeDiffFieldValue(node, field);
+  if (field === "estimated_minutes") return typeof value === "number" ? `${value} 分钟` : "未设置";
+  if (field === "estimate_source") return value === "manual" ? "手动" : value === "ai" ? "AI" : "未设置";
+  if (field === "type") return value === "task" ? "任务" : "最终目的";
+  return typeof value === "string" && value ? value : "—";
+}
+
+function nodeDiffFieldValue(
+  node: DeliveryRequestVersionPayload["graph"]["nodes"][number],
+  field: TaskGraphNodeDiffField,
+): unknown {
+  if (field === "type") return node.type;
+  if (field === "title") return node.attributes.title;
+  if (node.type === "summary") return undefined;
+  if (field === "description") return node.attributes.description;
+  if (field === "estimated_minutes") return node.attributes.estimated_minutes;
+  return node.attributes.estimate_source;
 }
 
 function VersionDiffView({ diff }: { diff: DeliveryRequestVersionDiff }) {
