@@ -23,6 +23,7 @@ import { FormField } from "@/components/form-field";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
@@ -37,6 +38,7 @@ import type {
   DeliveryRequestVersion,
   DeliveryRequestVersionDiff,
   DeliveryRequestWorkspace,
+  DeliveryStatus,
 } from "@/lib/api/types";
 import { formatDate, shortId } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth-store";
@@ -81,13 +83,14 @@ export function TaskDetailPage() {
   );
 
   const updateStatus = useMutation({
-    mutationFn: () => tasksApi.updateStatus(taskId, "completed", task.data!.lock_version),
-    onSuccess: async () => {
-      toast.success("交付任务已标记为完成");
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ["task", taskId] }),
-        client.invalidateQueries({ queryKey: ["tasks"] }),
-      ]);
+    mutationFn: (status: DeliveryStatus) => {
+      if (!task.data) throw new Error("需求信息尚未加载");
+      return tasksApi.updateStatus(taskId, status, task.data.lock_version);
+    },
+    onSuccess: async (updated) => {
+      client.setQueryData(["task", taskId], updated);
+      toast.success(`交付状态已切换为${deliveryStatusLabel(updated.status)}`);
+      await client.invalidateQueries({ queryKey: ["tasks"] });
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -207,7 +210,7 @@ export function TaskDetailPage() {
       <div className="wl-detail-nav"><Button asChild variant="ghost"><Link to="/tasks"><ArrowLeft size={16} /> 返回任务列表</Link></Button><span>DELIVERY_REQUEST // {task.data.id}</span></div>
       <header className="wl-detail-hero">
         <div><div className="wl-eyebrow">04 / DELIVERY / CURRENT REQUEST</div><h1>{task.data.title}</h1><div className="wl-detail-status"><StatusBadge status={task.data.status} />{task.data.current_version_id !== task.data.published_version_id ? <span>UNPUBLISHED WORKSPACE</span> : <span>WORKSPACE SYNCED</span>}</div></div>
-        <div className="wl-detail-hero__actions"><Button variant="secondary" onClick={openContentEditor}><Pencil size={16} />编辑需求信息</Button>{task.data.status === "developing" ? <Button onClick={() => updateStatus.mutate()} disabled={updateStatus.isPending}><Check size={16} />标记交付完成</Button> : null}</div>
+        <div className="wl-detail-hero__actions"><label className="wl-status-control"><span>DELIVERY STATUS</span><Select aria-label="交付状态" value={task.data.status} disabled={updateStatus.isPending} onChange={(event) => updateStatus.mutate(event.target.value as DeliveryStatus)}><option value="planning">规划中</option><option value="developing">开发中</option><option value="completed">已完成</option></Select></label><Button variant="secondary" onClick={openContentEditor}><Pencil size={16} />编辑需求信息</Button></div>
       </header>
       <section className="wl-detail-grid">
         <article className="wl-panel wl-description-panel"><div className="wl-panel__marker">DISPLAY CONTENT</div><h2>需求说明</h2><p>{task.data.description || "暂无描述"}</p></article>
@@ -305,4 +308,8 @@ function versionMarkers(version: DeliveryRequestVersion, workspace?: DeliveryReq
 
 function changeStatusLabel(status: DeliveryRequestChange["status"]): string {
   return { waiting_review: "等待双方确认", changes_requested: "已要求修改", applied: "已发布", withdrawn: "已撤回" }[status];
+}
+
+function deliveryStatusLabel(status: DeliveryStatus): string {
+  return { planning: "规划中", developing: "开发中", completed: "已完成" }[status];
 }

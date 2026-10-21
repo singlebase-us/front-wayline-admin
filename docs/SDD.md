@@ -226,6 +226,8 @@ message; request IDs remain visible for support correlation.
   `task-execution-document/v1`. Graph versions contain only task structure and estimates;
   status, priority, schedule, and Developer Profile UUID arrays use node-level optimistic locking
   and remain unchanged when a candidate graph version is approved.
+- 2026-10-21: Delivery Request detail pages allow administrators to switch explicitly between
+  `planning`, `developing`, and `completed` with optimistic concurrency protection.
 - 2026-10-21: Legacy requirement revisions, Graph Mutations, private graph drafts, integer graph
   revisions, and the removed Agent Analysis Result CRUD screen were deleted from the frontend.
 - 2026-10-21: Deleting a task node now cascades to every incoming and outgoing edge without
