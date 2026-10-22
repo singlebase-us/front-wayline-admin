@@ -160,9 +160,7 @@ export function addTaskFlowNode(
   if (!addedNode) return { nodes, edges };
 
   const addedEdges = graph.edges.filter((edge) => !existingEdgeIds.has(edge.ref));
-  const outgoing = addedEdges.find((edge) => edge.source === addedNode.ref);
-  const target = outgoing ? nodes.find((node) => node.id === outgoing.target) : undefined;
-  const position = predecessorPosition(nodes, target);
+  const position = independentTaskPosition(nodes);
 
   return {
     nodes: [...nodes, taskFlowNode(addedNode, position)],
@@ -170,15 +168,17 @@ export function addTaskFlowNode(
   };
 }
 
-function predecessorPosition(
-  nodes: TaskFlowNode[],
-  target: TaskFlowNode | undefined,
-): { x: number; y: number } {
-  const base = target
-    ? { x: target.position.x - nodeWidth - horizontalLayerGap, y: target.position.y }
+function independentTaskPosition(nodes: TaskFlowNode[]): { x: number; y: number } {
+  const taskNodes = nodes.filter((node) => node.data.entity.type === "task");
+  const summary = nodes.find((node) => node.data.entity.type === "summary");
+  const base = taskNodes.length > 0
+    ? {
+        x: Math.min(...taskNodes.map((node) => node.position.x)),
+        y: Math.max(...taskNodes.map((node) => node.position.y + (node.height ?? taskNodeHeight))) + verticalNodeGap,
+      }
     : {
-        x: Math.min(...nodes.map((node) => node.position.x), horizontalLayerGap) - nodeWidth - horizontalLayerGap,
-        y: Math.min(...nodes.map((node) => node.position.y), 0),
+        x: (summary?.position.x ?? horizontalLayerGap) - nodeWidth - horizontalLayerGap,
+        y: summary?.position.y ?? 0,
       };
   let position = base;
   let attempt = 0;
@@ -270,7 +270,7 @@ export function TaskGraphViewer({
       <div className="wl-graph-empty">
         <Flag size={25} />
         <strong>任务图尚未建立</strong>
-        <span>进入图编辑器，从最终目的开始规划交付路径。</span>
+        <span>进入图编辑器，从第一步开始规划交付路径。</span>
       </div>
     );
   }

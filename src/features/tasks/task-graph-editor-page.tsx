@@ -258,8 +258,6 @@ export function TaskGraphEditorPage() {
     [edges, graph.data, nodes],
   );
   const payload = working ? graphToVersionPayload(working) : null;
-  const validation = working ? validateTaskGraph(working) : { valid: false };
-  const publishValidation = validation;
   const dirty = Boolean(
     payload &&
       workspace.data &&
@@ -319,7 +317,11 @@ export function TaskGraphEditorPage() {
   const submitReview = useMutation({
     mutationFn: async () => {
       if (!workspace.data) throw new Error("工作区尚未加载");
-      if (!publishValidation.valid) throw new Error(publishValidation.message ?? "任务图尚未完成");
+      if (!working) throw new Error("任务图尚未加载");
+      const submissionValidation = validateTaskGraph(working);
+      if (!submissionValidation.valid) {
+        throw new Error(submissionValidation.message ?? "任务图尚未完成");
+      }
       const candidate = await saveCurrentVersion();
       const change = workspace.data.change;
       if (!change) {
@@ -467,21 +469,18 @@ export function TaskGraphEditorPage() {
   const addTask = useCallback(() => {
     if (!working || !lease) return;
     setConnectionSourceId(null);
-    const goal = working.nodes.find((node) => node.type === "summary");
-    if (!goal) return toast.error("请先保留一个最终目的节点");
     const taskNode = createTaskNode();
-    const target = selectedNode?.data.entity.ref ?? goal.ref;
     const next = {
       ...working,
       nodes: [...working.nodes, taskNode],
-      edges: [...working.edges, createGraphEdge(taskNode.ref, target)],
+      edges: working.edges,
     };
     const elements = addTaskFlowNode(next, nodes, edges);
     setNodes(elements.nodes);
     setEdges(elements.edges);
     setSelectedNodeId(taskNode.ref);
     setSelectedEdgeId(null);
-  }, [edges, lease, nodes, selectedNode, setEdges, setNodes, working]);
+  }, [edges, lease, nodes, setEdges, setNodes, working]);
 
   const connectNodes = useCallback(
     (source: string, target: string): boolean => {
@@ -611,14 +610,14 @@ export function TaskGraphEditorPage() {
         <div className="wl-graph-editor-status">
           <span>CURRENT {shortId(workspace.data.current.id)}</span>
           <span>PUBLISHED {shortId(workspace.data.published.id)}</span>
-          <strong className={publishValidation.valid ? "is-valid" : "is-invalid"}>{publishValidation.valid ? "READY FOR REVIEW" : "DRAFT ALLOWED"}</strong>
+          <strong>VALIDATE ON SUBMIT</strong>
           {hasPendingVersion ? <em className="is-unsaved">UNSAVED VERSION</em> : null}
           {lease ? <em>LEASE ACTIVE</em> : <em className="is-unsaved">READ ONLY</em>}
         </div>
       </header>
       {leaseMessage ? <div className="wl-graph-lease"><LockKeyhole size={15} /><span>{leaseMessage}</span><Button size="sm" variant="ghost" onClick={retryLease}>重试获取租约</Button></div> : null}
       <div className="wl-graph-toolbar">
-        <Button onClick={addTask} disabled={busy || !lease}><Plus size={16} />添加前置任务</Button>
+        <Button onClick={addTask} disabled={busy || !lease}><Plus size={16} />添加任务</Button>
         <Button variant="secondary" onClick={toggleConnectionMode} disabled={busy || !lease || (!connectionSourceId && (!selectedNode || selectedNode.data.entity.type === "summary"))}>
           <GitBranch size={16} />{connectionSourceId ? "取消连线" : "添加连线"}
         </Button>
@@ -628,9 +627,8 @@ export function TaskGraphEditorPage() {
         <Button variant="ghost" onClick={toggleChrome}>{chromeVisible ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}{chromeVisible ? "沉浸视图" : "显示导航"}</Button>
         <span className="wl-graph-toolbar__spacer" />
         <Button variant="secondary" onClick={() => saveVersion.mutate()} disabled={busy || !lease || !hasPendingVersion}><Save size={16} />保存版本</Button>
-        <Button title="保存当前内容并提交双方审批" onClick={() => submitReview.mutate()} disabled={busy || !lease || !publishValidation.valid || (!hasPendingVersion && workspace.data.change?.candidate_version_id === workspace.data.current.id)}><Send size={16} />提交审批</Button>
+        <Button title="提交时检查整张图的连通性" onClick={() => submitReview.mutate()} disabled={busy || !lease || (!hasPendingVersion && workspace.data.change?.candidate_version_id === workspace.data.current.id)}><Send size={16} />提交审批</Button>
       </div>
-      {!publishValidation.valid ? <div className="wl-graph-validation"><GitBranch size={15} /><span>{publishValidation.message ?? "当前内容可保存，但提交审批前需要补完整。"}</span></div> : null}
       <div className="wl-graph-editor-layout">
         <TaskGraphEditorCanvas
           nodes={nodes}

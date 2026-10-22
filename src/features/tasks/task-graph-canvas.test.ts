@@ -58,7 +58,7 @@ describe("task graph canvas layout", () => {
     expect(result.edges).toEqual([]);
   });
 
-  it("keeps existing positions when adding a task before the summary", async () => {
+  it("adds a free task without changing existing positions or connections", async () => {
     const graph = graphFixture();
     const task = flowNode(graph.nodes[0]!, { x: 320, y: 140 });
     const summary = flowNode(graph.nodes[1]!, { x: 920, y: 160 });
@@ -71,24 +71,21 @@ describe("task graph canvas layout", () => {
     const addedTask = {
       ...graph.nodes[0]!,
       ref: "$node_added",
-      attributes: { ...graph.nodes[0]!.attributes, title: "新增前置任务" },
-    };
-    const addedEdge = {
-      ref: "$edge_added",
-      source: addedTask.ref,
-      target: summary.id,
-      attributes: {},
+      attributes: { ...graph.nodes[0]!.attributes, title: "新增独立任务" },
     };
     const nextGraph = {
       ...graph,
       nodes: [...graph.nodes, addedTask],
-      edges: [...graph.edges, addedEdge],
+      edges: graph.edges,
     };
 
     const result = await addTaskFlowNode(nextGraph, [task, summary], [edge]);
 
     expect(result.nodes.find((node) => node.id === task.id)?.position).toEqual(task.position);
     expect(result.nodes.find((node) => node.id === summary.id)?.position).toEqual(summary.position);
+    expect(result.nodes.find((node) => node.id === addedTask.ref)?.position.x).toBe(task.position.x);
+    expect(result.nodes.find((node) => node.id === addedTask.ref)?.position.y).toBeGreaterThan(task.position.y);
+    expect(result.edges).toEqual([edge]);
   });
 });
 
