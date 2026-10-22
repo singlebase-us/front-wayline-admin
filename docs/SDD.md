@@ -124,6 +124,9 @@ local state; local state is still cleared when the network call fails.
   and each selection change immediately updates the execution document's UUID array.
 - Node and edge refs remain internal graph/AI identifiers. They are retained in API payloads and
   editor state but are never presented in the administrator-facing task-graph UI.
+- Browser-created refs stay compact for reliable AI use: tasks use `n_T`, dependencies use `e_D`
+  plus nine unambiguous random characters, and the summary prefers `n_SUMMARY`; full UUID strings
+  are not used as graph refs.
 - Task nodes resolve all unique assigned Developer Profiles in one cached batch request and show
   assignees as a compact avatar stack in both viewer and editor. Unassigned or unavailable profiles
   use a neutral placeholder avatar. The shared batch endpoint accepts both Hub User and Admin User
@@ -205,6 +208,8 @@ message; request IDs remain visible for support correlation.
   while keeping the API payload in integer minutes.
 - 2026-10-21: Internal node and edge refs were removed from task-graph cards and inspector panels;
   refs remain available to the graph protocol and AI workflows only.
+- 2026-10-23: Browser-created graph refs were shortened from UUID-derived strings to compact,
+  type-marked identifiers so AI workflows can reference large graphs reliably.
 - 2026-10-21: Task nodes now display their assigned Developer Profile as a compact avatar in both
   the read-only viewer and graph editor, resolved through the Developer Profile batch API.
 - 2026-10-21: Read-only graph nodes now carry explicit React Flow dimensions from the ELK layout,

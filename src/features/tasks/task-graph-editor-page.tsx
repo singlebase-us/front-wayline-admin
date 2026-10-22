@@ -469,7 +469,7 @@ export function TaskGraphEditorPage() {
   const addTask = useCallback(() => {
     if (!working || !lease) return;
     setConnectionSourceId(null);
-    const taskNode = createTaskNode();
+    const taskNode = createTaskNode(working.nodes.map((node) => node.ref));
     const next = {
       ...working,
       nodes: [...working.nodes, taskNode],
@@ -490,7 +490,7 @@ export function TaskGraphEditorPage() {
         toast.error(result.message ?? "连线不合法");
         return false;
       }
-      const newEdge = createGraphEdge(source, target);
+      const newEdge = createGraphEdge(source, target, edges.map((edge) => edge.id));
       setEdges((current) => [
         ...current,
         {
@@ -505,7 +505,7 @@ export function TaskGraphEditorPage() {
       ]);
       return true;
     },
-    [lease, setEdges, working],
+    [edges, lease, setEdges, working],
   );
 
   const selectNode = useCallback(

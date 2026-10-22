@@ -27,11 +27,11 @@ describe("task graph model", () => {
     expect(validateTaskGraph(graph)).toEqual({ valid: true });
   });
 
-  it("generates stable refs accepted by the version contract", () => {
-    expect(createTaskNode().ref).toMatch(/^n_[A-Z0-9]{6,61}$/);
-    expect(createSummaryNode().ref).toMatch(/^n_[A-Z0-9]{6,61}$/);
-    expect(createGraphEdge(createTaskNode().ref, createSummaryNode().ref).ref).toMatch(
-      /^e_[A-Z0-9]{6,61}$/,
+  it("generates compact AI-readable refs accepted by the version contract", () => {
+    expect(createTaskNode().ref).toMatch(/^n_T[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{9}$/);
+    expect(createSummaryNode().ref).toBe("n_SUMMARY");
+    expect(createGraphEdge("n_TASK001", "n_SUMMARY").ref).toMatch(
+      /^e_D[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{9}$/,
     );
   });
 
