@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss()],
     resolve: { alias: { "@": new URL("./src", import.meta.url).pathname } },
     server: {
-      port: 5173,
+      port: 18888,
       proxy: apiBase.startsWith("/")
         ? {
             [apiBase]: {

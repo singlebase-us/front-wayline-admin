@@ -55,8 +55,8 @@ storage namespace.
 
 | Runtime environment | Development-build default                                  | Production-build default                                   | Token storage key                       |
 | ------------------- | ---------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------- |
-| development         | `https://back-wayline-gateway-dev.wayline-cc4.workers.dev` | `https://back-wayline-gateway-dev.wayline-cc4.workers.dev` | `wayline-admin-session:development`     |
-| production          | `https://back-wayline-gateway-prod.wayline-cc4.workers.dev` | `/api-gateway`                                             | `wayline-admin-session:production`      |
+| development         | `https://test.back.wayline.studio` | `https://test.back.wayline.studio` | `wayline-admin-session:development`     |
+| production          | `https://back.wayline.studio` | `/api-gateway`                                             | `wayline-admin-session:production`      |
 
 `VITE_API_DEVELOPMENT_BASE_URL` and `VITE_API_PRODUCTION_BASE_URL` can replace either Gateway
 default at build time. `VITE_OSS_DEVELOPMENT_BASE_URL` and `VITE_OSS_PRODUCTION_BASE_URL` select

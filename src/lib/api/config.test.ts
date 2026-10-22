@@ -41,10 +41,10 @@ describe("API environment config", () => {
     const config = await import("./config");
 
     expect(config.getApiBaseUrl("development")).toBe(
-      "https://back-wayline-gateway-dev.wayline-cc4.workers.dev",
+      "https://test.back.wayline.studio",
     );
     expect(config.getApiBaseUrl("production")).toBe(
-      "https://back-wayline-gateway-prod.wayline-cc4.workers.dev",
+      "https://back.wayline.studio",
     );
     expect(config.getOssBaseUrl("development")).toBe(
       "https://pdkgwytjwbiqsffuikxf.supabase.co/storage/v1/object/public/wayline",

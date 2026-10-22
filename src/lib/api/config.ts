@@ -30,13 +30,13 @@ export const apiBaseUrls: Record<RuntimeEnvironment, string> = {
   development: parseBaseUrl(
     import.meta.env.VITE_API_DEVELOPMENT_BASE_URL ||
       (import.meta.env.DEV ? legacyBaseUrl : "") ||
-      "https://back-wayline-gateway-dev.wayline-cc4.workers.dev",
+      "https://test.back.wayline.studio",
     "VITE_API_DEVELOPMENT_BASE_URL",
   ),
   production: parseBaseUrl(
     import.meta.env.VITE_API_PRODUCTION_BASE_URL ||
       (import.meta.env.PROD ? legacyBaseUrl : "") ||
-      "https://back-wayline-gateway-prod.wayline-cc4.workers.dev",
+      "https://back.wayline.studio",
     "VITE_API_PRODUCTION_BASE_URL",
   ),
 };
