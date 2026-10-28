@@ -3,7 +3,6 @@ import type {
   AdminIdentity,
   AdminUser,
   AdminUserListQuery,
-  AgentPrompt,
   ApiResponse,
   AuthResponse,
   CursorPage,
@@ -13,6 +12,7 @@ import type {
   DeliveryRequestChange,
   DeliveryRequestEditLease,
   DeliveryRequestVersion,
+  DeliveryRequestVersionSummary,
   DeliveryRequestVersionDiff,
   DeliveryRequestVersionPayload,
   DeliveryRequestWorkspace,
@@ -34,7 +34,6 @@ import type {
 
 const userBase = "/user/api/v1/admin";
 const hubBase = "/hub/api/v1/admin";
-const aiBase = "/ai/api/v1/admin";
 
 function compactParams<T extends object>(params: T): T {
   return Object.fromEntries(
@@ -241,7 +240,7 @@ export const deliveryWorkflowApi = {
     },
   ) => dataOf<DeliveryRequestVersion>(apiClient.post(`${workflowPath(id)}/versions`, input)),
   listVersions: (id: string, query: PageQuery) =>
-    dataOf<CursorPage<DeliveryRequestVersion>>(
+    dataOf<CursorPage<DeliveryRequestVersionSummary>>(
       apiClient.get(`${workflowPath(id)}/versions`, { params: compactParams(query) }),
     ),
   restoreVersion: (
@@ -272,27 +271,6 @@ export const deliveryWorkflowApi = {
     dataOf<DeliveryRequestChange>(
       apiClient.post(`${workflowPath(id)}/changes/${changeId}/commands`, command),
     ),
-};
-
-function promptPath(key: string): string {
-  return `${aiBase}/agent-prompts/${encodeURIComponent(key)}`;
-}
-
-export const agentPromptsApi = {
-  list: () => dataOf<AgentPrompt[]>(apiClient.get(`${aiBase}/agent-prompts`)),
-  get: (key: string) => dataOf<AgentPrompt>(apiClient.get(promptPath(key))),
-  create: (input: { key: string; prompt: string }) =>
-    dataOf<AgentPrompt>(apiClient.post(`${aiBase}/agent-prompts`, input)),
-  update: (key: string, input: { prompt: string }) =>
-    dataOf<AgentPrompt>(apiClient.patch(promptPath(key), input)),
-  delete: (key: string) =>
-    dataOf<{ key: string }>(apiClient.delete(promptPath(key))),
-  listVersions: (key: string) =>
-    dataOf<AgentPrompt[]>(apiClient.get(`${promptPath(key)}/versions`)),
-  getVersion: (key: string, version: number) =>
-    dataOf<AgentPrompt>(apiClient.get(`${promptPath(key)}/versions/${version}`)),
-  rollback: (key: string, version: number) =>
-    dataOf<AgentPrompt>(apiClient.post(`${promptPath(key)}/rollback`, { version })),
 };
 
 export type { AdminIdentity };

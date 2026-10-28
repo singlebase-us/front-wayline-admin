@@ -36,7 +36,7 @@ import {
 } from "@/lib/api/services";
 import type {
   DeliveryRequestChange,
-  DeliveryRequestVersion,
+  DeliveryRequestVersionSummary,
   DeliveryRequestVersionDiff,
   DeliveryRequestVersionPayload,
   DeliveryRequestWorkspace,
@@ -65,8 +65,8 @@ export function TaskDetailPage() {
     queryKey: ["delivery-versions", taskId, page.cursor],
     queryFn: () => deliveryWorkflowApi.listVersions(taskId, { limit: 20, cursor: page.cursor }),
   });
-  const [diffVersion, setDiffVersion] = useState<DeliveryRequestVersion | null>(null);
-  const [restoreVersion, setRestoreVersion] = useState<DeliveryRequestVersion | null>(null);
+  const [diffVersion, setDiffVersion] = useState<DeliveryRequestVersionSummary | null>(null);
+  const [restoreVersion, setRestoreVersion] = useState<DeliveryRequestVersionSummary | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [contentOpen, setContentOpen] = useState(false);
@@ -158,7 +158,7 @@ export function TaskDetailPage() {
     onError: (error: Error) => toast.error(error.message),
   });
   const restore = useMutation({
-    mutationFn: async (version: DeliveryRequestVersion) => {
+    mutationFn: async (version: DeliveryRequestVersionSummary) => {
       if (!workspace.data) throw new Error("工作区尚未加载");
       const lease = await deliveryWorkflowApi.acquireLease(taskId);
       try {
@@ -187,7 +187,7 @@ export function TaskDetailPage() {
     onError: (error: Error) => toast.error(error.message),
   });
 
-  const columns: ColumnDef<DeliveryRequestVersion>[] = [
+  const columns: ColumnDef<DeliveryRequestVersionSummary>[] = [
     {
       header: "版本",
       cell: ({ row }) => (
@@ -197,7 +197,6 @@ export function TaskDetailPage() {
         </div>
       ),
     },
-    { header: "图规模", cell: ({ row }) => `${row.original.version_payload.graph.nodes.length} 节点 / ${row.original.version_payload.graph.edges.length} 连线` },
     { header: "版本说明", cell: ({ row }) => <span className="wl-clamp" title={row.original.description ?? ""}>{row.original.description ?? (row.original.is_autosaved ? "自动保存" : "—")}</span> },
     { header: "创建者", cell: ({ row }) => <span className="wl-revision">{row.original.created_by_type.toUpperCase()} {row.original.created_by_id ? shortId(row.original.created_by_id) : "SYSTEM"}</span> },
     { header: "创建时间", cell: ({ row }) => formatDate(row.original.created_at) },
@@ -435,7 +434,7 @@ function VersionDiffView({ diff }: { diff: DeliveryRequestVersionDiff }) {
   );
 }
 
-function versionMarkers(version: DeliveryRequestVersion, workspace?: DeliveryRequestWorkspace): string {
+function versionMarkers(version: DeliveryRequestVersionSummary, workspace?: DeliveryRequestWorkspace): string {
   const markers: string[] = [];
   if (version.id === workspace?.current.id) markers.push("CURRENT");
   if (version.id === workspace?.published.id) markers.push("PUBLISHED");

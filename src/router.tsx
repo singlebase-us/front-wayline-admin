@@ -18,7 +18,6 @@ const DevelopersPage = lazy(() => import("@/features/developers/developers-page"
 const TasksPage = lazy(() => import("@/features/tasks/tasks-page").then((module) => ({ default: module.TasksPage })));
 const TaskDetailPage = lazy(() => import("@/features/tasks/task-detail-page").then((module) => ({ default: module.TaskDetailPage })));
 const TaskGraphEditorPage = lazy(() => import("@/features/tasks/task-graph-editor-page").then((module) => ({ default: module.TaskGraphEditorPage })));
-const PromptsPage = lazy(() => import("@/features/prompts/prompts-page").then((module) => ({ default: module.PromptsPage })));
 
 const rootRoute = createRootRoute({
   component: () => <Outlet />,
@@ -91,11 +90,6 @@ const taskGraphEditorRoute = createRoute({
   path: "/tasks/$taskId/graph",
   component: TaskGraphEditorPage,
 });
-const promptsRoute = createRoute({
-  getParentRoute: () => authenticatedRoute,
-  path: "/prompts",
-  component: PromptsPage,
-});
 
 const routeTree = rootRoute.addChildren([
   signInRoute,
@@ -107,7 +101,6 @@ const routeTree = rootRoute.addChildren([
     tasksRoute,
     taskDetailRoute,
     taskGraphEditorRoute,
-    promptsRoute,
   ]),
 ]);
 

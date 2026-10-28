@@ -7,7 +7,6 @@ import {
   Code2,
   LogOut,
   Menu,
-  MessageSquareCode,
   RadioTower,
   Rows3,
   X,
@@ -29,7 +28,6 @@ const navigation = [
   { to: "/organizations" as const, label: "组织管理", code: "ORG", icon: Building2 },
   { to: "/developers" as const, label: "开发者管理", code: "DEV", icon: Code2 },
   { to: "/tasks" as const, label: "任务管理", code: "TSK", icon: Rows3 },
-  { to: "/prompts" as const, label: "提示词管理", code: "AIP", icon: MessageSquareCode },
 ];
 
 export function AppShell() {

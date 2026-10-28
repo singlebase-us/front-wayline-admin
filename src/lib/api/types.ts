@@ -181,6 +181,9 @@ export interface DeliveryRequestVersion {
   created_at: string;
 }
 
+/** 版本列表只返回元数据，任务图内容需按版本单独读取。 */
+export type DeliveryRequestVersionSummary = Omit<DeliveryRequestVersion, "version_payload">;
+
 export type DeliveryRequestChangeStatus =
   | "waiting_review"
   | "changes_requested"
@@ -247,16 +250,6 @@ export interface DeliveryRequestVersionDiff {
       after: DeliveryRequestVersionPayload["graph"]["edges"][number];
     }>;
   };
-}
-
-export interface AgentPrompt {
-  id: string;
-  key: string;
-  prompt: string;
-  version: number;
-  created_by_admin_id: string;
-  created_at: string;
-  deleted_at: string | null;
 }
 
 export interface PageQuery {

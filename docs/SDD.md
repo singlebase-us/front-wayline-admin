@@ -1,13 +1,13 @@
 # Wayline Admin Frontend — Software Design Description
 
 Status: Iterating during implementation
-Last updated: 2026-10-21
+Last updated: 2026-10-28
 
 ## 1. Purpose
 
 Wayline Admin is an internal React administration console for authenticated Admin Users. It
-manages Hub Users, Admin Users, Organizations, Developer Profiles, Delivery Requests, and AI Agent
-prompts through the public Gateway of `../back-wayline-ts`.
+manages Hub Users, Admin Users, Organizations, Developer Profiles, and Delivery Requests through the
+public Gateway of `../back-wayline-ts`.
 
 The first release implements only operations present in the backend OpenAPI contract. Missing
 operations are not simulated and do not appear as disabled or misleading controls.
@@ -22,7 +22,6 @@ operations are not simulated and do not appear as disabled or misleading control
 | Organizations      | Search, status/owner filter, list, detail, delete              | Create, update, membership management    |
 | Developer Profiles | Search, create, read, update, avatar upload, delete            | Server-side category filter              |
 | Delivery Requests  | Status/task/user/organization filters, independently editable display content, shared graph-version workspace, edit lease, version history/diff/restore, dual approval, task-graph viewer/editor, execution fields | Create, delete, Admin comment detail |
-| Agent Prompts       | Namespace/search, create, current list, append version, history, rollback, delete | Restore deleted key |
 
 ## 3. Technology and upstream basis
 
@@ -93,11 +92,6 @@ local state; local state is still cleared when the network call fails.
 - Search/filter changes reset the cursor stack.
 - Delivery Request lists use server-side status classification plus exact task-ID and user-ID
   filters. Both identifiers are validated as UUIDs before a request is issued.
-- Agent Prompt list APIs return the complete set of active current versions without pagination or
-  query parameters. The UI therefore searches key/content and classifies by the key namespace on
-  the complete response; the namespace is the segment before the first dot, or `root` otherwise.
-- Prompt edits append immutable versions. Rollback copies a selected historical version into a new
-  current version instead of overwriting history.
 - Agent Analysis Result lists use server-side organization-ID and delivery-request-ID filters.
   Editing is limited to the output message and one graph payload, matching the backend contract;
   analysis input and relationship context remain read-only.
@@ -255,6 +249,10 @@ message; request IDs remain visible for support correlation.
 - 2026-10-21: Graph nodes retain invisible, non-interactive React Flow handles because the renderer
   uses their measured bounds as edge anchors. Both editor and read-only canvases hide these
   implementation details visually without removing the elements or suppressing edges.
+- 2026-10-28: Synchronized with backend `e56181d` and `31f283b`. Version history lists now
+  receive `DeliveryRequestVersionSummary` without `version_payload`, so the graph-size column was
+  removed. Agent Prompt management was deleted together with the AI Worker; the Gateway no longer
+  routes `/ai`.
 
 ## 12. Implemented API mapping
 
@@ -282,16 +280,12 @@ message; request IDs remain visible for support correlation.
 | Version save/history/restore | `POST/GET .../{id}/versions`, `POST .../versions/{versionId}/restore`            |
 | Version diff                 | `GET /hub/api/v1/admin/delivery-requests/{id}/version-diff`                      |
 | Change approval              | `POST/GET .../{id}/changes`, `GET .../changes/{changeId}` and command endpoint  |
-| Agent Prompt list/create     | `GET/POST /ai/api/v1/admin/agent-prompts`                                       |
-| Agent Prompt read/version/delete | `GET/PATCH/DELETE /ai/api/v1/admin/agent-prompts/{key}`                     |
-| Agent Prompt history         | `GET /ai/api/v1/admin/agent-prompts/{key}/versions[/{version}]`                  |
-| Agent Prompt rollback        | `POST /ai/api/v1/admin/agent-prompts/{key}/rollback`                            |
 
 ## 13. Source organization
 
 ```text
 src/components       shared shadcn-style primitives, application shell, cursor data table
-src/features         auth, users, organizations, developers, tasks, prompts
+src/features         auth, users, organizations, developers, tasks
 src/hooks            debounce and cursor back-stack
 src/lib/api          environment validation, HTTP client, error normalization, service modules
 src/stores           tab-scoped authentication state
