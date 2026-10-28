@@ -27,8 +27,8 @@ importers:
         specifier: ^8.21.3
         version: 8.21.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@wayline/task-graph':
-        specifier: github:singlebase-us/wayline-task-graph#v0.1.0
-        version: https://codeload.github.com/singlebase-us/wayline-task-graph/tar.gz/3a9ab7614af9e87f7ae5b1bf37440326be181fd4(@xyflow/react@12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+        specifier: github:singlebase-us/wayline-task-graph#v0.2.0
+        version: https://codeload.github.com/singlebase-us/wayline-task-graph/tar.gz/da8f41da3f1b379b0c4a7c110a1cfb33f19e7625(@xyflow/react@12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@xyflow/react':
         specifier: ^12.12.0
         version: 12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1301,9 +1301,9 @@ packages:
   '@vitest/utils@4.1.12':
     resolution: {integrity: sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA==}
 
-  '@wayline/task-graph@https://codeload.github.com/singlebase-us/wayline-task-graph/tar.gz/3a9ab7614af9e87f7ae5b1bf37440326be181fd4':
-    resolution: {tarball: https://codeload.github.com/singlebase-us/wayline-task-graph/tar.gz/3a9ab7614af9e87f7ae5b1bf37440326be181fd4}
-    version: 0.1.0
+  '@wayline/task-graph@https://codeload.github.com/singlebase-us/wayline-task-graph/tar.gz/da8f41da3f1b379b0c4a7c110a1cfb33f19e7625':
+    resolution: {tarball: https://codeload.github.com/singlebase-us/wayline-task-graph/tar.gz/da8f41da3f1b379b0c4a7c110a1cfb33f19e7625}
+    version: 0.2.0
     peerDependencies:
       '@xyflow/react': ^12.12.0
       react: ^19.0.0
@@ -3342,7 +3342,7 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
 
-  '@wayline/task-graph@https://codeload.github.com/singlebase-us/wayline-task-graph/tar.gz/3a9ab7614af9e87f7ae5b1bf37440326be181fd4(@xyflow/react@12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
+  '@wayline/task-graph@https://codeload.github.com/singlebase-us/wayline-task-graph/tar.gz/da8f41da3f1b379b0c4a7c110a1cfb33f19e7625(@xyflow/react@12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@xyflow/react': 12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       elkjs: 0.12.0
