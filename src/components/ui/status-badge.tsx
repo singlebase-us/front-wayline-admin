@@ -8,10 +8,12 @@ const labels: Record<string, string> = {
   planning: "规划中",
   developing: "开发中",
   completed: "已完成",
+  waiting_review: "等待双方确认",
+  changes_requested: "已要求修改",
 };
 
 const positive = new Set(["active", "completed"]);
-const warning = new Set(["planning", "suspended"]);
+const warning = new Set(["planning", "suspended", "waiting_review"]);
 const danger = new Set(["disabled"]);
 
 export function StatusBadge({ status }: { status: string }) {

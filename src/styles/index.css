@@ -160,6 +160,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .wl-task-title a { color: var(--wl-text); font-weight: 650; text-decoration: none; }
 .wl-task-title a:hover { color: var(--wl-yellow); }
 .wl-task-title span { display: block; margin-top: .25rem; color: #626975; font-family: var(--wl-font-mono); font-size: .6rem; }
+.wl-change-cell { display: grid; justify-items: start; gap: .3rem; }
+.wl-change-cell small { color: #626975; font-family: var(--wl-font-mono); font-size: .6rem; white-space: nowrap; }
 .wl-pagination { display: flex; align-items: center; justify-content: space-between; min-height: 58px; padding: .65rem 1rem; color: #686f79; background: #0b0d11; font-family: var(--wl-font-mono); font-size: .58rem; letter-spacing: .07em; }
 .wl-pagination > div { display: flex; gap: .4rem; }
 .wl-table-state, .wl-empty { display: flex; align-items: center; justify-content: center; gap: .55rem; min-height: 210px; color: var(--wl-muted); font-family: var(--wl-font-mono); }

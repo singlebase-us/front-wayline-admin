@@ -87,8 +87,17 @@ export interface DeliveryRequest {
   updated_at: string;
 }
 
+export interface OpenChangeSummary {
+  id: string;
+  status: Extract<DeliveryRequestChangeStatus, "waiting_review" | "changes_requested">;
+  user_confirmed: boolean;
+  admin_confirmed: boolean;
+  updated_at: string;
+}
+
 export interface DeliveryRequestListItem extends DeliveryRequest {
   organization_name: string;
+  open_change: OpenChangeSummary | null;
 }
 
 export type TaskGraphNodeStatus = "not_started" | "designing" | "implementing" | "completed";
@@ -281,4 +290,5 @@ export interface DeliveryListQuery extends PageQuery {
   user_id?: string;
   organization_id?: string;
   status?: DeliveryStatus;
+  change_status?: "open" | OpenChangeSummary["status"];
 }
