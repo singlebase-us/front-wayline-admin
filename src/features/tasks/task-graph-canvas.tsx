@@ -14,14 +14,19 @@ import {
   type OnEdgesChange,
   type OnNodesChange,
   type ReactFlowInstance,
+  type ReactFlowProps,
 } from "@xyflow/react";
 import { useQuery } from "@tanstack/react-query";
-import ELK from "elkjs/lib/elk.bundled.js";
-import type { ElkNode } from "elkjs/lib/elk-api";
 import { Flag, MessageSquare, Timer, UserRoundX, Zap } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { DeveloperAvatar } from "@/features/developers/developer-avatar";
 import { developersApi } from "@/lib/api/services";
+import {
+  computeTaskGraphLayout,
+  TaskGraphRoutedEdge,
+  type RoutedEdgeData,
+  type TaskEdgeRoute,
+} from "@wayline/task-graph";
 import type {
   DeveloperProfile,
   TaskGraphDocument,
@@ -44,7 +49,6 @@ const taskNodeHeight = 142;
 const summaryNodeHeight = 116;
 const horizontalLayerGap = 108;
 const verticalNodeGap = 44;
-const elk = new ELK();
 const assigneeContext = createContext<ReadonlyMap<string, DeveloperProfile>>(new Map());
 const connectionContext = createContext<{
   editable: boolean;
@@ -57,13 +61,13 @@ export interface TaskGraphNodeData extends Record<string, unknown> {
   visualChange?: TaskGraphNodeVisualChange;
 }
 
-export interface TaskGraphEdgeData extends Record<string, unknown> {
+export type TaskGraphEdgeData = RoutedEdgeData & {
   ref: string;
   visualChange?: TaskGraphEdgeVisualChange;
-}
+};
 
 export type TaskFlowNode = Node<TaskGraphNodeData, "taskGraph">;
-export type TaskFlowEdge = Edge<TaskGraphEdgeData>;
+export type TaskFlowEdge = Edge<TaskGraphEdgeData, "taskGraph">;
 
 export function taskGraphHandlePolicy(
   _editable: boolean,
@@ -77,36 +81,20 @@ export function taskGraphHandlePolicy(
 }
 
 const nodeTypes = { taskGraph: TaskGraphNodeCard };
+const edgeTypes = { taskGraph: TaskGraphRoutedEdge };
 
 export async function layoutTaskGraph(
   graph: TaskGraphDocument,
   changes?: TaskGraphVisualChanges,
 ): Promise<{ nodes: TaskFlowNode[]; edges: TaskFlowEdge[] }> {
-  const layout = await elk.layout({
-    id: "task-graph",
-    layoutOptions: {
-      "elk.algorithm": "layered",
-      "elk.direction": "RIGHT",
-      "elk.edgeRouting": "ORTHOGONAL",
-      "elk.spacing.nodeNode": "44",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "108",
-      "elk.layered.spacing.edgeNodeBetweenLayers": "36",
-      "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
-      "elk.padding": "[top=36,left=36,bottom=36,right=36]",
-    },
-    children: graph.nodes.map((node) => ({
-      id: node.ref,
+  const { positions, routes } = await computeTaskGraphLayout(
+    graph.nodes.map((node) => ({
+      ref: node.ref,
+      type: node.type,
       width: nodeWidth,
       height: node.type === "summary" ? summaryNodeHeight : taskNodeHeight,
     })),
-    edges: graph.edges.map((edge) => ({
-      id: edge.ref,
-      sources: [edge.source],
-      targets: [edge.target],
-    })),
-  } satisfies ElkNode);
-  const positions = new Map(
-    (layout.children ?? []).map((node) => [node.id, { x: node.x ?? 0, y: node.y ?? 0 }]),
+    graph.edges,
   );
 
   return {
@@ -117,7 +105,9 @@ export async function layoutTaskGraph(
         changes?.nodes[node.ref],
       ),
     ),
-    edges: graph.edges.map((edge) => taskFlowEdge(edge, changes?.edges[edge.ref])),
+    edges: graph.edges.map((edge) =>
+      taskFlowEdge(edge, changes?.edges[edge.ref], routes.get(edge.ref)),
+    ),
   };
 }
 
@@ -219,17 +209,18 @@ function taskFlowNode(
   };
 }
 
-function taskFlowEdge(
-  edge: TaskGraphEdge,
+export function taskFlowEdge(
+  edge: Pick<TaskGraphEdge, "ref" | "source" | "target">,
   visualChange?: TaskGraphEdgeVisualChange,
+  route?: TaskEdgeRoute,
 ): TaskFlowEdge {
   const color = visualChange ? diffColor(visualChange.kind) : "#00b8c6";
   return {
     id: edge.ref,
     source: edge.source,
     target: edge.target,
-    type: "smoothstep",
-    data: { ref: edge.ref, visualChange },
+    type: "taskGraph",
+    data: { ref: edge.ref, visualChange, route },
     className: visualChange ? `wl-graph-edge--${visualChange.kind}` : undefined,
     markerEnd: { type: MarkerType.ArrowClosed, color },
     style: {
@@ -238,6 +229,58 @@ function taskFlowEdge(
       strokeDasharray: visualChange?.kind === "removed" ? "7 5" : undefined,
     },
   };
+}
+
+type TaskGraphFlowProps = Omit<
+  ReactFlowProps<TaskFlowNode, TaskFlowEdge>,
+  "className" | "nodeTypes" | "edgeTypes" | "fitView" | "fitViewOptions" | "minZoom" | "maxZoom" | "nodesConnectable" | "deleteKeyCode" | "colorMode" | "children"
+> & {
+  variant: "viewer" | "preview" | "editor";
+  editable?: boolean;
+  connectionSourceId?: string | null;
+  connectableTargetIds?: ReadonlySet<string>;
+};
+
+const noTargets: ReadonlySet<string> = new Set();
+
+/** 详情页、审批预览与编辑器共用的画布外壳：节点、连线、背景、控件、小地图与缩放只在这里定义，保证各处外观一致。 */
+function TaskGraphFlow({
+  variant,
+  editable = false,
+  connectionSourceId = null,
+  connectableTargetIds = noTargets,
+  nodes,
+  ...flowProps
+}: TaskGraphFlowProps) {
+  const entities = useMemo(() => (nodes ?? []).map((node) => node.data.entity), [nodes]);
+  const assignees = useTaskGraphAssignees(entities);
+  return (
+    <connectionContext.Provider
+      value={{ editable, sourceId: connectionSourceId, targetIds: connectableTargetIds }}
+    >
+      <assigneeContext.Provider value={assignees}>
+        <div className={`wl-graph-canvas wl-graph-canvas--${variant === "editor" ? "editor" : "viewer"} ${variant === "preview" ? "wl-graph-canvas--preview" : ""}`}>
+          <ReactFlow<TaskFlowNode, TaskFlowEdge>
+            {...flowProps}
+            nodes={nodes}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            fitView
+            fitViewOptions={{ padding: 0.2 }}
+            minZoom={0.2}
+            maxZoom={1.8}
+            nodesConnectable={false}
+            deleteKeyCode={null}
+            colorMode="dark"
+          >
+            <Background variant={BackgroundVariant.Lines} gap={28} size={1} color="#202a32" />
+            <Controls showInteractive={false} />
+            <MiniMap pannable zoomable nodeColor={miniMapColor} />
+          </ReactFlow>
+        </div>
+      </assigneeContext.Provider>
+    </connectionContext.Provider>
+  );
 }
 
 export function TaskGraphViewer({
@@ -255,7 +298,6 @@ export function TaskGraphViewer({
     nodes: TaskFlowNode[];
     edges: TaskFlowEdge[];
   } | null>(null);
-  const assignees = useTaskGraphAssignees(graph.nodes);
 
   useEffect(() => {
     let active = true;
@@ -279,29 +321,14 @@ export function TaskGraphViewer({
   }
 
   return (
-    <assigneeContext.Provider value={assignees}>
-      <div className={`wl-graph-canvas wl-graph-canvas--viewer ${preview ? "wl-graph-canvas--preview" : ""}`}>
-        <ReactFlow
-          nodes={elements.nodes}
-          edges={elements.edges}
-          nodeTypes={nodeTypes}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          elementsSelectable
-          onNodeClick={onNodeSelect ? (_, node) => onNodeSelect(node.id) : undefined}
-          panOnDrag
-          fitView
-          fitViewOptions={{ padding: 0.18 }}
-          minZoom={0.25}
-          maxZoom={1.6}
-          colorMode="dark"
-        >
-          <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#26313a" />
-          <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeColor={miniMapColor} />
-        </ReactFlow>
-      </div>
-    </assigneeContext.Provider>
+    <TaskGraphFlow
+      variant={preview ? "preview" : "viewer"}
+      nodes={elements.nodes}
+      edges={elements.edges}
+      nodesDraggable={false}
+      edgesFocusable={false}
+      onNodeClick={onNodeSelect ? (_, node) => onNodeSelect(node.id) : undefined}
+    />
   );
 }
 
@@ -330,42 +357,22 @@ export function TaskGraphEditorCanvas({
   connectableTargetIds: ReadonlySet<string>;
   editable: boolean;
 }) {
-  const assignees = useTaskGraphAssignees(nodes.map((node) => node.data.entity));
   return (
-    <connectionContext.Provider
-      value={{ editable, sourceId: connectionSourceId, targetIds: connectableTargetIds }}
-    >
-      <assigneeContext.Provider value={assignees}>
-        <div className="wl-graph-canvas wl-graph-canvas--editor">
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onNodeClick={(_, node) => onNodeSelect(node.id)}
-            onEdgeClick={(_, edge) => onEdgeSelect(edge.id)}
-            onPaneClick={onPaneClick}
-            onInit={onInit}
-            nodesDraggable={editable}
-            panOnDrag
-            selectionOnDrag={false}
-            fitView
-            fitViewOptions={{ padding: 0.2 }}
-            connectionRadius={28}
-            connectionLineStyle={{ stroke: "#fcee0a", strokeWidth: 2 }}
-            minZoom={0.2}
-            maxZoom={1.8}
-            colorMode="dark"
-            deleteKeyCode={null}
-          >
-            <Background variant={BackgroundVariant.Lines} gap={28} size={1} color="#202a32" />
-            <Controls />
-            <MiniMap pannable zoomable nodeColor={miniMapColor} />
-          </ReactFlow>
-        </div>
-      </assigneeContext.Provider>
-    </connectionContext.Provider>
+    <TaskGraphFlow
+      variant="editor"
+      editable={editable}
+      connectionSourceId={connectionSourceId}
+      connectableTargetIds={connectableTargetIds}
+      nodes={nodes}
+      edges={edges}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onNodeClick={(_, node) => onNodeSelect(node.id)}
+      onEdgeClick={(_, edge) => onEdgeSelect(edge.id)}
+      onPaneClick={onPaneClick}
+      onInit={onInit}
+      nodesDraggable={editable}
+    />
   );
 }
 

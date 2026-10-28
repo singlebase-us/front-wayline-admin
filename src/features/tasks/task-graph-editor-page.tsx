@@ -1,5 +1,4 @@
 import {
-  MarkerType,
   useEdgesState,
   useNodesState,
   type ReactFlowInstance,
@@ -48,6 +47,7 @@ import {
   flowElementsToGraph,
   layoutTaskGraph,
   removeTaskFlowNode,
+  taskFlowEdge,
   type TaskFlowEdge,
   type TaskFlowNode,
 } from "./task-graph-canvas";
@@ -491,18 +491,7 @@ export function TaskGraphEditorPage() {
         return false;
       }
       const newEdge = createGraphEdge(source, target, edges.map((edge) => edge.id));
-      setEdges((current) => [
-        ...current,
-        {
-          id: newEdge.ref,
-          source: newEdge.source,
-          target: newEdge.target,
-          type: "smoothstep",
-          data: { ref: newEdge.ref },
-          markerEnd: { type: MarkerType.ArrowClosed, color: "#00f0ff" },
-          style: { stroke: "#00b8c6", strokeWidth: 1.6 },
-        },
-      ]);
+      setEdges((current) => [...current, taskFlowEdge(newEdge)]);
       return true;
     },
     [edges, lease, setEdges, working],

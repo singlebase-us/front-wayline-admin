@@ -28,8 +28,8 @@ operations are not simulated and do not appear as disabled or misleading control
 - React 19, TypeScript, Vite and pnpm.
 - shadcn-admin structure: feature folders, authenticated application shell, TanStack Router,
   TanStack Query, TanStack Table, React Hook Form and Zod.
-- React Flow (`@xyflow/react`) supplies the graph interaction primitives; ELK.js supplies layered,
-  deterministic left-to-right layout for the Civilization-style technology-tree presentation.
+- React Flow (`@xyflow/react`) supplies the graph interaction primitives; `@wayline/task-graph`
+  (ELK.js underneath) supplies the deterministic, technology-tree style left-to-right layout.
 - cybercore-css plus project-owned semantic tokens for the Cyberpunk 2077-inspired retro visual
   language. No game trademarks, logos, fonts, or copied visual assets are used.
 
@@ -253,6 +253,14 @@ message; request IDs remain visible for support correlation.
   receive `DeliveryRequestVersionSummary` without `version_payload`, so the graph-size column was
   removed. Agent Prompt management was deleted together with the AI Worker; the Gateway no longer
   routes `/ai`.
+- 2026-10-28: Task-graph layout moved to the public MIT package `@wayline/task-graph`
+  (`wayline-task-graph` repository), shared with `front-wayline-user`. Tasks sit in the earliest
+  column their dependencies allow, the final objective is pinned to the last column, and node order
+  is derived from a ref-tie-broken topological sort so the same graph always yields the same layout. Edges follow ELK's orthogonal routes with rounded bends and fall
+  back to smoothstep once an endpoint is dragged, until the next auto layout.
+- 2026-10-28: The detail viewer, approval preview, and editor render through one `TaskGraphFlow`
+  shell that owns node/edge types, background, controls, minimap, and zoom limits. Each surface
+  only adds its own interaction (dragging, selection, edge clicks) and keeps the cyberpunk palette.
 
 ## 12. Implemented API mapping
 
