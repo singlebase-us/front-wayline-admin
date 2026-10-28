@@ -55,7 +55,7 @@ storage namespace.
 | Runtime environment | Development-build default                                  | Production-build default                                   | Token storage key                       |
 | ------------------- | ---------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------- |
 | development         | `https://test.back.wayline.studio` | `https://test.back.wayline.studio` | `wayline-admin-session:development`     |
-| production          | `https://back.wayline.studio` | `/api-gateway`                                             | `wayline-admin-session:production`      |
+| production          | `https://back.wayline.studio` | `https://back.wayline.studio`                              | `wayline-admin-session:production`      |
 
 `VITE_API_DEVELOPMENT_BASE_URL` and `VITE_API_PRODUCTION_BASE_URL` can replace either Gateway
 default at build time. `VITE_OSS_DEVELOPMENT_BASE_URL` and `VITE_OSS_PRODUCTION_BASE_URL` select
@@ -261,6 +261,10 @@ message; request IDs remain visible for support correlation.
 - 2026-10-28: The detail viewer, approval preview, and editor render through one `TaskGraphFlow`
   shell that owns node/edge types, background, controls, minimap, and zoom limits. Each surface
   only adds its own interaction (dragging, selection, edge clicks) and keeps the cyberpunk palette.
+- 2026-10-28: The production build now calls `https://back.wayline.studio` directly instead of the
+  same-origin `/api-gateway` path. The Cloudflare Worker only serves static assets, so `/api-gateway`
+  requests reached the asset handler and sign-in failed with HTTP 405; the Gateway's open CORS
+  makes the cross-origin call safe because sessions are bearer tokens, not cookies.
 
 ## 12. Implemented API mapping
 
