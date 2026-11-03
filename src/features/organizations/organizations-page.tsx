@@ -16,6 +16,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { organizationsApi } from "@/lib/api/services";
 import type { Organization, OrganizationStatus } from "@/lib/api/types";
 import { formatDate, isUuid, shortId } from "@/lib/utils";
+import { OrganizationServicePoints } from "../service-points/organization-service-points";
 
 export function OrganizationsPage() {
   const client = useQueryClient();
@@ -112,19 +113,22 @@ function OrganizationDetailDialog({ organizationId, onOpenChange }: { organizati
   });
   const organization = query.data;
   return (
-    <Dialog open={Boolean(organizationId)} onOpenChange={onOpenChange} title="组织详情" description={organizationId ? `ORG_ID // ${organizationId}` : undefined} footer={<Button variant="secondary" onClick={() => onOpenChange(false)}>关闭</Button>}>
+    <Dialog open={Boolean(organizationId)} onOpenChange={onOpenChange} wide title="组织详情" description={organizationId ? `ORG_ID // ${organizationId}` : undefined} footer={<Button variant="secondary" onClick={() => onOpenChange(false)}>关闭</Button>}>
       {query.isLoading ? (
         <div className="wl-table-state">正在读取组织详情…</div>
       ) : query.error instanceof Error ? (
         <div className="wl-table-state wl-table-state--error">{query.error.message}</div>
       ) : organization ? (
-        <dl className="wl-detail-list">
-          <div><dt>组织名称</dt><dd>{organization.name}</dd></div>
-          <div><dt>状态</dt><dd><StatusBadge status={organization.status} /></dd></div>
-          <div><dt>Owner Hub User</dt><dd><code>{organization.owner_hub_user_id}</code></dd></div>
-          <div><dt>创建时间</dt><dd>{formatDate(organization.created_at)}</dd></div>
-          <div><dt>更新时间</dt><dd>{formatDate(organization.updated_at)}</dd></div>
-        </dl>
+        <>
+          <dl className="wl-detail-list">
+            <div><dt>组织名称</dt><dd>{organization.name}</dd></div>
+            <div><dt>状态</dt><dd><StatusBadge status={organization.status} /></dd></div>
+            <div><dt>Owner Hub User</dt><dd><code>{organization.owner_hub_user_id}</code></dd></div>
+            <div><dt>创建时间</dt><dd>{formatDate(organization.created_at)}</dd></div>
+            <div><dt>更新时间</dt><dd>{formatDate(organization.updated_at)}</dd></div>
+          </dl>
+          <OrganizationServicePoints organizationId={organization.id} />
+        </>
       ) : null}
     </Dialog>
   );

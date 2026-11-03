@@ -1,6 +1,8 @@
 import { apiClient } from "./client";
 import type {
   AdminIdentity,
+  CreateServicePointDeductionInput,
+  CreateServicePointEntryInput,
   AdminUser,
   AdminUserListQuery,
   ApiResponse,
@@ -24,6 +26,12 @@ import type {
   Organization,
   OrganizationListQuery,
   PageQuery,
+  ServicePointAccount,
+  ServicePointDeduction,
+  ServicePointEntryListQuery,
+  ServicePointLedgerEntry,
+  ServicePointNodeQuota,
+  ServicePointUsage,
   TaskExecutionDocument,
   TaskExecutionNode,
   TaskGraphDocument,
@@ -271,6 +279,55 @@ export const deliveryWorkflowApi = {
     dataOf<DeliveryRequestChange>(
       apiClient.post(`${workflowPath(id)}/changes/${changeId}/commands`, command),
     ),
+};
+
+function deliveryNodeDeductionsPath(id: string, nodeRef: string): string {
+  return `${hubBase}/delivery-requests/${id}/task-graph/nodes/${encodeURIComponent(nodeRef)}/deductions`;
+}
+
+export const servicePointsApi = {
+  getAccount: (organizationId: string) =>
+    dataOf<ServicePointAccount>(
+      apiClient.get(`${hubBase}/organizations/${organizationId}/service-point-account`),
+    ),
+  listEntries: (organizationId: string, query: ServicePointEntryListQuery) =>
+    dataOf<CursorPage<ServicePointLedgerEntry>>(
+      apiClient.get(`${hubBase}/organizations/${organizationId}/service-point-entries`, {
+        params: compactParams(query),
+      }),
+    ),
+  /** 充值或调整；倍率与扣除只在任务节点扣除接口中出现。 */
+  createEntry: (organizationId: string, input: CreateServicePointEntryInput) =>
+    dataOf<{ account: ServicePointAccount; entry: ServicePointLedgerEntry }>(
+      apiClient.post(`${hubBase}/organizations/${organizationId}/service-point-entries`, input),
+    ),
+  usage: (deliveryRequestId: string) =>
+    dataOf<ServicePointUsage>(
+      apiClient.get(`${hubBase}/delivery-requests/${deliveryRequestId}/service-point-usage`),
+    ),
+  listDeductions: (deliveryRequestId: string, query: PageQuery) =>
+    dataOf<CursorPage<ServicePointDeduction>>(
+      apiClient.get(`${hubBase}/delivery-requests/${deliveryRequestId}/deductions`, {
+        params: compactParams(query),
+      }),
+    ),
+  listNodeDeductions: (deliveryRequestId: string, nodeRef: string, query: PageQuery) =>
+    dataOf<CursorPage<ServicePointDeduction>>(
+      apiClient.get(deliveryNodeDeductionsPath(deliveryRequestId, nodeRef), {
+        params: compactParams(query),
+      }),
+    ),
+  /** 倍率由服务端按 rate_type 决定，客户端不发送 multiplier。 */
+  createDeduction: (
+    deliveryRequestId: string,
+    nodeRef: string,
+    input: CreateServicePointDeductionInput,
+  ) =>
+    dataOf<{
+      account: ServicePointAccount;
+      deduction: ServicePointDeduction;
+      node: ServicePointNodeQuota;
+    }>(apiClient.post(deliveryNodeDeductionsPath(deliveryRequestId, nodeRef), input)),
 };
 
 export type { AdminIdentity };

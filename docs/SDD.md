@@ -1,7 +1,7 @@
 # Wayline Admin Frontend — Software Design Description
 
 Status: Iterating during implementation
-Last updated: 2026-10-28
+Last updated: 2026-11-03
 
 ## 1. Purpose
 
@@ -19,9 +19,9 @@ operations are not simulated and do not appear as disabled or misleading control
 | Authentication     | Login, access refresh, logout, protected routes                | Password reset, multi-factor auth        |
 | Hub Users          | Dedicated tab, search, status filter, create, read, update, delete | —                                   |
 | Admin Users        | Dedicated tab, status/UUID filters, create, read, update, delete | Username/email search (API unavailable) |
-| Organizations      | Search, status/owner filter, list, detail, delete              | Create, update, membership management    |
+| Organizations      | Search, status/owner filter, list, detail, delete, service-point balance/ledger, grant and adjustment | Create, update, membership management    |
 | Developer Profiles | Search, create, read, update, avatar upload, delete            | Server-side category filter              |
-| Delivery Requests  | Status/task/user/organization filters, independently editable display content, shared graph-version workspace, edit lease, version history/diff/restore, dual approval, task-graph viewer/editor, execution fields | Create, delete, Admin comment detail |
+| Delivery Requests  | Status/task/user/organization filters, independently editable display content, shared graph-version workspace, edit lease, version history/diff/restore, dual approval, task-graph viewer/editor, execution fields, per-node service-hour deduction and deduction history | Create, delete, Admin comment detail, deduction reversal |
 
 ## 3. Technology and upstream basis
 
@@ -131,6 +131,18 @@ local state; local state is still cleared when the network call fails.
 - Task-node estimates remain stored as integer minutes. Cards display values through 60 minutes as
   minutes, values above 60 minutes through 24 hours as one-decimal `HOUR`, and values above 24
   hours as one-decimal `DAY`.
+- Service points follow `prd-service-hour.md`: 1 point = 1 minute and every value stays an integer.
+  Balances and minute values are shown as `12h 30m` next to the raw number. The organization detail
+  dialog shows the balance, a cursor-paginated ledger filtered by `kind`, and a grant/adjustment
+  form with a required note. The Delivery Request detail page drives deductions from
+  `service-point-usage`: each deductible published task node opens a form for work minutes Y,
+  `workday`/`weekend` and an optional note, previews `ceil(Y × multiplier)` points and the remaining
+  quota, and blocks Y above the remaining quota or above the balance before submission. The client
+  never sends a multiplier; the preview constants only mirror the server. Every write carries the
+  account `lock_version`; a 409 (`423005`–`423008`) shows a specific message and refetches the
+  account, usage and history so the administrator can retry. Node refs are mapped to published
+  task titles and are not displayed; history on nodes removed from the published graph is labelled
+  generically.
 - Mutations invalidate the corresponding list and detail query keys.
 - Delete operations require explicit confirmation; storage-level deletion semantics are not
   exposed in user-facing copy.
@@ -266,6 +278,12 @@ message; request IDs remain visible for support correlation.
   requests reached the asset handler and sign-in failed with HTTP 405; the Gateway's open CORS
   makes the cross-origin call safe because sessions are bearer tokens, not cookies.
 
+- 2026-11-03: Organization service points were added against Hub `423xxx` endpoints: balance and
+  ledger in the organization detail dialog, grant/adjustment with optimistic locking, and a
+  per-task service-hour panel with node deduction, preview and deduction history on the Delivery
+  Request detail page. No UUID-addressed request sends `organization_id`; it remains only a filter
+  on the Delivery Request list.
+
 ## 12. Implemented API mapping
 
 | Feature                      | Gateway operation                                                                |
@@ -292,12 +310,16 @@ message; request IDs remain visible for support correlation.
 | Version save/history/restore | `POST/GET .../{id}/versions`, `POST .../versions/{versionId}/restore`            |
 | Version diff                 | `GET /hub/api/v1/admin/delivery-requests/{id}/version-diff`                      |
 | Change approval              | `POST/GET .../{id}/changes`, `GET .../changes/{changeId}` and command endpoint  |
+| Service point account        | `GET /hub/api/v1/admin/organizations/{id}/service-point-account`                 |
+| Service point ledger         | `GET/POST /hub/api/v1/admin/organizations/{id}/service-point-entries`            |
+| Service point usage          | `GET /hub/api/v1/admin/delivery-requests/{id}/service-point-usage`               |
+| Task deductions              | `GET /hub/api/v1/admin/delivery-requests/{id}/deductions`, `GET/POST .../task-graph/nodes/{nodeRef}/deductions` |
 
 ## 13. Source organization
 
 ```text
 src/components       shared shadcn-style primitives, application shell, cursor data table
-src/features         auth, users, organizations, developers, tasks
+src/features         auth, users, organizations, developers, tasks, service-points
 src/hooks            debounce and cursor back-stack
 src/lib/api          environment validation, HTTP client, error normalization, service modules
 src/stores           tab-scoped authentication state

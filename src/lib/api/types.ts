@@ -261,6 +261,86 @@ export interface DeliveryRequestVersionDiff {
   };
 }
 
+export type ServicePointEntryKind = "grant" | "adjustment" | "task_deduction";
+export type ServicePointManualEntryKind = Exclude<ServicePointEntryKind, "task_deduction">;
+export type ServiceRateType = "workday" | "weekend";
+
+/** 组织服务点数账户；1 点 = 1 分钟。尚未写入过的组织读取为余额 0、lock_version 0。 */
+export interface ServicePointAccount {
+  organization_id: string;
+  balance_points: number;
+  lock_version: number;
+  updated_at: string | null;
+}
+
+export interface ServicePointLedgerEntry {
+  id: string;
+  kind: ServicePointEntryKind;
+  /** 带符号点数：充值为正，扣除为负，调整可正可负。 */
+  points: number;
+  delivery_request_id: string | null;
+  node_ref: string | null;
+  work_minutes: number | null;
+  rate_type: ServiceRateType | null;
+  multiplier_bp: number | null;
+  note: string;
+  created_at: string;
+  actor_admin_user_id: string;
+}
+
+export interface ServicePointDeduction {
+  id: string;
+  delivery_request_id: string;
+  node_ref: string;
+  work_minutes: number;
+  rate_type: ServiceRateType;
+  multiplier_bp: number;
+  /** 本次扣除的点数（正数）。 */
+  points: number;
+  note: string;
+  created_at: string;
+  actor_admin_user_id: string;
+}
+
+export interface ServicePointNodeQuota {
+  node_ref: string;
+  estimated_minutes: number | null;
+  deducted_minutes: number;
+  remaining_minutes: number | null;
+}
+
+export interface ServicePointUsageNode extends ServicePointNodeQuota {
+  deducted_points: number;
+  deductible: boolean;
+}
+
+export interface ServicePointUsage {
+  delivery_request_id: string;
+  published_version_id: string;
+  account: ServicePointAccount;
+  nodes: ServicePointUsageNode[];
+  /** 已扣合计包含已从正式版本删除的节点上的历史扣除。 */
+  totals: {
+    estimated_minutes: number;
+    deducted_minutes: number;
+    deducted_points: number;
+  };
+}
+
+export interface CreateServicePointEntryInput {
+  kind: ServicePointManualEntryKind;
+  points: number;
+  note: string;
+  expected_lock_version: number;
+}
+
+export interface CreateServicePointDeductionInput {
+  work_minutes: number;
+  rate_type: ServiceRateType;
+  note?: string;
+  expected_lock_version: number;
+}
+
 export interface PageQuery {
   limit?: number;
   cursor?: string;
@@ -291,4 +371,8 @@ export interface DeliveryListQuery extends PageQuery {
   organization_id?: string;
   status?: DeliveryStatus;
   change_status?: "open" | OpenChangeSummary["status"];
+}
+
+export interface ServicePointEntryListQuery extends PageQuery {
+  kind?: ServicePointEntryKind;
 }
