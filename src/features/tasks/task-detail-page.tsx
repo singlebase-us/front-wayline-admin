@@ -261,10 +261,10 @@ export function TaskDetailPage() {
       <div className="wl-section-title wl-section-title--graph"><div><span>DELIVERY TECH TREE</span><h2>正式任务图</h2></div><div className="wl-graph-section-actions"><small>{graph.data ? `${graph.data.nodes.length} NODES / ${graph.data.edges.length} LINKS / ${shortId(graph.data.published_version_id)}` : "GRAPH CHANNEL"}</small><Button asChild size="sm"><Link to="/tasks/$taskId/graph" params={{ taskId }}><PencilRuler size={15} />打开共享编辑器</Link></Button></div></div>
       <section className="wl-panel wl-graph-viewer-panel"><div className="wl-panel__marker">PUBLISHED GRAPH VIEW</div>{graph.isLoading || execution.isLoading ? <div className="wl-graph-loading">正在读取任务图…</div> : runtimeGraph ? <TaskGraphViewer graph={runtimeGraph} /> : <div className="wl-graph-empty"><Network size={24} /><strong>任务图读取失败</strong><span>{graph.error instanceof Error ? graph.error.message : execution.error instanceof Error ? execution.error.message : "任务图暂不可用"}</span></div>}</section>
 
-      <TaskServicePoints taskId={taskId} graph={graph.data} />
-
       <div className="wl-section-title"><div><span>IMMUTABLE HISTORY</span><h2>版本历史</h2></div><small>保存、比较并恢复任务图快照</small></div>
       <DataTable data={versions.data?.items ?? []} columns={columns} loading={versions.isLoading || versions.isFetching} error={versions.error instanceof Error ? versions.error.message : undefined} hasPrevious={page.hasPrevious} hasNext={Boolean(versions.data?.next_cursor)} onPrevious={page.previous} onNext={() => versions.data?.next_cursor && page.next(versions.data.next_cursor)} />
+
+      <TaskServicePoints taskId={taskId} graph={graph.data} />
 
       <Dialog open={Boolean(diffVersion)} onOpenChange={(open) => !open && setDiffVersion(null)} wide title="版本差异" description={diffVersion ? `已发布版本 → ${diffVersion.name || shortId(diffVersion.id)}` : undefined}>
         {versionDiff.isLoading ? <div className="wl-table-state">正在计算版本差异…</div> : versionDiff.data ? <VersionDiffView diff={versionDiff.data} /> : <div className="wl-table-state wl-table-state--error">{versionDiff.error instanceof Error ? versionDiff.error.message : "无法读取差异"}</div>}
