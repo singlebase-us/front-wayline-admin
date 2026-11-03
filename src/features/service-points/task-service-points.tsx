@@ -232,8 +232,9 @@ function MinutesCell({ minutes }: { minutes: number }) {
 }
 
 function notDeductibleReason(node: ServicePointUsageNode): string {
-  if (node.estimated_minutes === null) return "该任务在正式版本中没有预估，不能扣除";
-  return "该任务的预估额度已用完";
+  return node.not_deductible_reason === "no_estimate"
+    ? "该任务在正式版本中没有预估，不能扣除"
+    : "该任务的预估额度已用完";
 }
 
 const deductionSchema = z.object({

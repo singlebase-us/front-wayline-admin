@@ -70,6 +70,24 @@ describe("service point errors", () => {
     expect(servicePointErrorMessage(new ApiError("node", 409, 423008))).toMatch("不可扣除");
   });
 
+  it("uses server details to state the exact shortfall", () => {
+    expect(
+      servicePointErrorMessage(
+        new ApiError("balance", 409, 423006, undefined, { required_points: 90, balance_points: 50 }),
+      ),
+    ).toBe("余额不足：需要 90 点，当前余额 50 点，请先充值");
+    expect(
+      servicePointErrorMessage(
+        new ApiError("quota", 409, 423007, undefined, {
+          estimated_minutes: 300,
+          deducted_minutes: 280,
+          remaining_minutes: 20,
+          work_minutes: 60,
+        }),
+      ),
+    ).toBe("超出任务额度：本次 60 分钟，剩余 20m（20 分钟），已刷新剩余额度");
+  });
+
   it("falls back to the normalized message and detects conflicts", () => {
     expect(servicePointErrorMessage(new ApiError("网关超时", 504, 900001))).toBe("网关超时");
     expect(servicePointErrorMessage(new Error("boom"))).toBe("boom");

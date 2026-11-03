@@ -309,9 +309,13 @@ export interface ServicePointNodeQuota {
   remaining_minutes: number | null;
 }
 
+export type ServicePointNotDeductibleReason = "no_estimate" | "quota_exhausted";
+
 export interface ServicePointUsageNode extends ServicePointNodeQuota {
   deducted_points: number;
   deductible: boolean;
+  /** 不可扣除的原因；可扣除时为 null。 */
+  not_deductible_reason: ServicePointNotDeductibleReason | null;
 }
 
 export interface ServicePointUsage {

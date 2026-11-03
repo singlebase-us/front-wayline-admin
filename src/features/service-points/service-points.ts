@@ -102,11 +102,23 @@ export function servicePointErrorCode(error: unknown): number | undefined {
   return Number.isFinite(code) ? code : undefined;
 }
 
-/** 将 423xxx 业务错误码转为中文提示；其他错误沿用 API 层归一化后的消息。 */
+/** 将 423xxx 业务错误码转为中文提示；余额与额度冲突优先使用服务端 details 给出具体数字。 */
 export function servicePointErrorMessage(error: unknown): string {
   const code = servicePointErrorCode(error);
+  const details = error instanceof ApiError ? error.details : undefined;
+  if (code === 423006 && isNumber(details?.required_points) && isNumber(details?.balance_points)) {
+    return `余额不足：需要 ${details.required_points} 点，当前余额 ${details.balance_points} 点，请先充值`;
+  }
+  if (code === 423007 && isNumber(details?.remaining_minutes) && isNumber(details?.work_minutes)) {
+    const remaining = details.remaining_minutes;
+    return `超出任务额度：本次 ${details.work_minutes} 分钟，剩余 ${formatServiceMinutes(remaining)}（${remaining} 分钟），已刷新剩余额度`;
+  }
   if (code !== undefined && servicePointErrorMessages[code]) return servicePointErrorMessages[code];
   return error instanceof Error ? error.message : "请求失败";
+}
+
+function isNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 /** 409 表示账户、余额或额度已与页面不一致，需要刷新后让管理员重试。 */
